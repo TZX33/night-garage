@@ -1,0 +1,170 @@
+"use strict";
+
+window.NightGaragePhotos = (() => {
+  const databaseName = "night-garage-originals";
+  const storeName = "photos";
+  const assetPattern = /^original:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  const maxImageBytes = 32 * 1024 * 1024;
+  const backupMagic = new Uint8Array([78, 71, 65, 82, 2, 0, 0, 0]); // NGAR, version 2
+  const directoryLimit = 12 * 1024 * 1024;
+  const urls = new Map();
+  let connection;
+
+  function database() {
+    if (!connection) {
+      connection = new Promise((resolve, reject) => {
+        const request = indexedDB.open(databaseName, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore(storeName, {keyPath: "id"});
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => {
+            db.close();
+            connection = undefined;
+          };
+          resolve(db);
+        };
+      }).catch(error => {
+        connection = undefined;
+        throw error;
+      });
+    }
+    return connection;
+  }
+
+  async function transact(mode, operation) {
+    const db = await database();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, mode);
+      const request = operation(transaction.objectStore(storeName));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error("Photo storage interrupted"));
+    });
+  }
+
+  async function imageType(file) {
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return "image/png";
+    if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "image/jpeg";
+    const text = String.fromCharCode(...head);
+    if (text.startsWith("RIFF") && text.slice(8) === "WEBP") return "image/webp";
+    throw new Error("Not a supported image");
+  }
+
+  function newPhotoId() {
+    // The phone can reach the site over LAN HTTP, where randomUUID is unavailable.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+    return "original:" + [
+      hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20),
+    ].join("-");
+  }
+
+  async function storePhoto(file) {
+    if (!(file instanceof Blob) || !file.size || file.size > maxImageBytes) {
+      throw new Error("Image is too large or empty");
+    }
+    const original = file.slice(0, file.size, await imageType(file));
+    const bitmap = await createImageBitmap(original);
+    const {width, height} = bitmap;
+    let thumbnail;
+    try {
+      if (!width || !height || width * height > 40_000_000) throw new Error("Image dimensions are too large");
+      const scale = Math.min(1, 480 / Math.max(width, height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      thumbnail = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.85));
+      if (!thumbnail) throw new Error("Thumbnail could not be rendered");
+    } finally {
+      bitmap.close();
+    }
+    const id = newPhotoId();
+    const asset = {id, original, thumbnail, width, height};
+    await transact("readwrite", store => store.add(asset));
+    showAsset(asset);
+    return id;
+  }
+
+  function showAsset(asset) {
+    if (urls.has(asset.id)) return false;
+    urls.set(asset.id, {
+      thumb: URL.createObjectURL(asset.thumbnail), full: URL.createObjectURL(asset.original),
+      width: asset.width, height: asset.height,
+      fileExtension: asset.original.type === "image/jpeg" ? "jpg" : asset.original.type.slice(6),
+      personal: true,
+    });
+    return true;
+  }
+
+  async function restorePreviews(ids) {
+    const missing = [...ids].filter(id => !urls.has(id));
+    const assets = [];
+    for (const id of missing) {
+      const asset = await transact("readonly", store => store.get(id));
+      if (asset) assets.push(asset);
+    }
+    return assets.map(showAsset).some(Boolean);
+  }
+
+  async function remove(id) {
+    if (!assetPattern.test(id)) return;
+    await transact("readwrite", store => store.delete(id));
+    const view = urls.get(id);
+    if (view) {
+      URL.revokeObjectURL(view.thumb);
+      URL.revokeObjectURL(view.full);
+      urls.delete(id);
+    }
+  }
+
+  async function backup(records, ids) {
+    const originals = [];
+    const photos = [];
+    for (const id of ids) {
+      const asset = await transact("readonly", store => store.get(id));
+      if (!asset) throw new Error("Original photograph is missing");
+      photos.push({id, length: asset.original.size});
+      originals.push(asset.original);
+    }
+    const directory = new TextEncoder().encode(JSON.stringify({records, photos}));
+    if (directory.length > directoryLimit) throw new Error("Backup index is too large");
+    const prefix = new Uint8Array(backupMagic.length + 4);
+    prefix.set(backupMagic);
+    new DataView(prefix.buffer).setUint32(backupMagic.length, directory.length);
+    return new Blob([prefix, directory, ...originals], {type: "application/octet-stream"});
+  }
+
+  async function unpack(file) {
+    const prefixLength = backupMagic.length + 4;
+    const prefix = new Uint8Array(await file.slice(0, prefixLength).arrayBuffer());
+    if (!backupMagic.every((value, index) => value === prefix[index])) {
+      // Old JSON backups include screenshots inline and still restore unchanged.
+      if (file.size > directoryLimit) throw new Error("Invalid JSON backup");
+      return {records: JSON.parse(await file.text()), photos: new Map()};
+    }
+    if (prefix.length !== prefixLength) throw new Error("Incomplete backup");
+    const length = new DataView(prefix.buffer).getUint32(backupMagic.length);
+    let position = prefixLength + length;
+    if (!length || length > directoryLimit || position > file.size) throw new Error("Invalid backup index");
+    const directory = JSON.parse(await file.slice(prefixLength, position).text());
+    if (!directory || !Array.isArray(directory.photos)) throw new Error("Invalid backup index");
+    const photos = new Map();
+    for (const {id, length: size} of directory.photos) {
+      if (!assetPattern.test(id) || photos.has(id) || !Number.isInteger(size) ||
+          size <= 0 || size > maxImageBytes || position + size > file.size) {
+        throw new Error("Invalid photograph range");
+      }
+      photos.set(id, file.slice(position, position + size));
+      position += size;
+    }
+    if (position !== file.size) throw new Error("Extra or missing backup data");
+    return {records: directory.records, photos};
+  }
+
+  return {isId: value => typeof value === "string" && assetPattern.test(value),
+          storePhoto, restorePreviews, remove, backup, unpack, maxImageBytes, view: id => urls.get(id)};
+})();

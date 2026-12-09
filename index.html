@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111815">
+  <meta name="description" content="GTA VI 的非官方无剧透伴玩手册。查车、比较、记录自己的车库和技巧。">
+  <title>夜航车库 · GTA VI 伴玩手册</title>
+  <link rel="stylesheet" href="styles.css?v=20261209-3">
+  <script defer src="catalog.js?v=20261209-3"></script>
+  <script defer src="vehicle-references.js?v=20261209-4"></script>
+  <script defer src="game-vehicle-evidence.js?v=20261209-02"></script>
+  <script defer src="vehicle-source-supplement.js?v=20261209-43"></script>
+  <script defer src="game-covers.js?v=20261209-1"></script>
+  <script defer src="local-photos.js?v=20261209-1"></script>
+  <script defer src="app.js?v=20261209-21"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳到主要内容</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="#catalog">
+        <span class="brand-mark" data-icon="brand" aria-hidden="true"></span>
+        <span><strong>夜航车库</strong><small>GTA VI 非官方伴玩手册</small></span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="#catalog"><span data-icon="catalog" aria-hidden="true"></span>查车</a>
+        <a href="#garage"><span data-icon="garage" aria-hidden="true"></span>我的车库</a>
+        <a href="#tips"><span data-icon="note" aria-hidden="true"></span>技巧卡</a>
+      </nav>
+      <button class="btn small top-backup" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>备份<span class="backup-extra">与恢复</span></button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <img class="hero-art" src="https://www.rockstargames.com/VI/_next/static/media/VINTAGE_VICE_CITY_PACK_VAPID_STANIER_01.004m_8d1~qngy.jpg?akim=1&amp;imdensity=1&amp;imwidth=1280" alt="" fetchpriority="high">
+      <a class="hero-credit" href="https://www.rockstargames.com/VI/media/screenshots" target="_blank" rel="noopener">游戏画面 © Rockstar Games</a>
+      <div class="hero-content">
+        <span class="hero-label"><span data-icon="shield" aria-hidden="true"></span>无剧透模式</span>
+        <h1 id="hero-title">查车，不查路线。</h1>
+        <p>看懂遇见的车，记下用得上的技巧。<br>下一站，留给你自己发现。</p>
+        <div class="hero-actions">
+          <button class="btn primary" data-action="find"><span data-icon="search" aria-hidden="true"></span>查一辆车</button>
+          <button class="btn hero-secondary" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记一条技巧</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="workspace" id="workspace">
+      <section id="vehicles-panel" class="panel vehicle-panel" aria-labelledby="vehicle-title">
+        <header class="panel-head">
+          <div class="panel-heading">
+            <span class="section-icon mint" data-icon="catalog" id="vehicle-icon" aria-hidden="true"></span>
+            <div><h2 id="vehicle-title">车辆图鉴</h2><p id="vehicle-subtitle">只收录基础型号，不展示刷新地点或解锁路线。</p></div>
+          </div>
+          <button id="compare-open" class="btn small" data-action="compare-open" disabled><span data-icon="compare" aria-hidden="true"></span>对比 <span id="compare-count" class="counter">0</span></button>
+        </header>
+        <div class="vehicle-controls">
+          <div class="vehicle-search-row">
+            <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索车型</span><input id="vehicle-search" type="search" placeholder="搜车型、中文名或现实原型" maxlength="100"></label>
+            <label class="select"><span class="sr-only">车辆排序</span><select id="vehicle-sort"></select><span data-icon="chevron" aria-hidden="true"></span></label>
+            <button id="sort-direction" class="btn small sort-direction" data-action="sort-direction" aria-label="切换排序方向" title="切换排序方向">A–Z</button>
+          </div>
+          <div id="filters" class="filters" role="group" aria-label="车型分类"></div>
+          <div class="vehicle-view-controls">
+            <div id="view-toggles" class="filters" role="group" aria-label="图鉴显示方式"></div>
+            <label class="select media-filter"><span class="sr-only">游戏图片筛选</span><select id="game-photo-filter"><option value="all">不限图片</option><option value="base-full-hd">有基础款整车高清图</option><option value="full-hd">有整车高清游戏图</option><option value="hd">有高清游戏图（含局部）</option><option value="game">有游戏照片</option><option value="no-full-hd">暂无整车高清图</option><option value="no-hd">暂无高清游戏图</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
+          </div>
+        </div>
+        <div id="vehicle-summary" class="list-summary"></div>
+        <div id="vehicle-list"></div>
+        <footer id="vehicle-footer" class="panel-footer"></footer>
+      </section>
+
+      <section id="tips-panel" class="panel tips-panel" aria-labelledby="tips-title">
+        <header class="panel-head">
+          <div class="panel-heading">
+            <span class="section-icon amber" data-icon="note" aria-hidden="true"></span>
+            <div><h2 id="tips-title">技巧卡</h2><p>只回答你想知道的那件事。</p></div>
+          </div>
+          <button type="button" class="btn icon-btn" data-action="tip-new" aria-label="新建技巧卡" title="新建技巧卡"><span data-icon="plus" aria-hidden="true"></span></button>
+        </header>
+        <div class="tip-controls">
+          <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索技巧或问题</span><input id="tip-search" type="search" placeholder="搜技巧、标签或待查问题" maxlength="150"></label>
+          <div id="tip-filters" class="filters" role="group" aria-label="技巧卡分类"></div>
+        </div>
+        <div id="tip-list" class="tip-list"></div>
+        <footer class="panel-footer"><button class="link-btn" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记下问题或技巧</button></footer>
+      </section>
+    </div>
+    <aside class="local-banner" id="storage-note">
+      <span class="local-icon" data-icon="lock" aria-hidden="true"></span>
+      <div><strong>你的记录只保存在这个浏览器</strong><p>不登录、不连接游戏。换设备前可导出备份。</p></div>
+      <button class="btn small" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>管理备份</button>
+    </aside>
+    <footer class="site-foot"><span>夜航车库 · 非官方</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新车辆数据</button></footer>
+  </main>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-frame">
+      <header class="dialog-head"><h2 id="dialog-title"></h2><button class="btn icon-btn" data-action="close" aria-label="关闭"><span data-icon="close" aria-hidden="true"></span></button></header>
+      <div id="dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
+  <noscript><p class="no-js">请启用浏览器的 JavaScript，以使用查车和存档功能。</p></noscript>
+</body>
+</html>
