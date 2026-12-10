@@ -6,20 +6,21 @@
   <meta name="theme-color" content="#111815">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="GTA VI 非官方无剧透伴玩手册（融合版）：查车、精准排序、WAiNK 200 台扫描追踪、个人车库对比与防剧透技巧卡。">
+  <meta name="description" content="夜航车库 · GTA VI 无剧透伴玩手册：549 款基础与特别版载具图鉴、个人车库心愿单与官方操作教程。">
   <title>夜航车库 · GTA VI 无剧透伴玩手册</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="apple-touch-icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=20261210-f3">
-  <script defer src="catalog.js?v=20261210-f3"></script>
-  <script defer src="vehicle-references.js?v=20261210-f3"></script>
-  <script defer src="game-vehicle-evidence.js?v=20261210-f3"></script>
-  <script defer src="vehicle-source-supplement.js?v=20261210-f3"></script>
-  <script defer src="fusion-data.js?v=20261210-f3"></script>
-  <script defer src="game-covers.js?v=20261210-f3"></script>
-  <script defer src="local-photos.js?v=20261210-f3"></script>
-  <script defer src="app.js?v=20261210-f3"></script>
+  <link rel="stylesheet" href="styles.css?v=20261210-f4">
+  <script defer src="catalog.js?v=20261210-f4"></script>
+  <script defer src="standout-catalog.js?v=20261210-f4"></script>
+  <script defer src="vehicle-references.js?v=20261210-f4"></script>
+  <script defer src="game-vehicle-evidence.js?v=20261210-f4"></script>
+  <script defer src="vehicle-source-supplement.js?v=20261210-f4"></script>
+  <script defer src="fusion-data.js?v=20261210-f4"></script>
+  <script defer src="game-covers.js?v=20261210-f4"></script>
+  <script defer src="local-photos.js?v=20261210-f4"></script>
+  <script defer src="app.js?v=20261210-f4"></script>
 </head>
 <body>
   <a class="skip" href="#workspace">跳到主要内容</a>
@@ -32,24 +33,17 @@
       <nav class="nav" aria-label="主导航">
         <a href="#catalog"><span data-icon="catalog" aria-hidden="true"></span>查车</a>
         <a href="#garage"><span data-icon="garage" aria-hidden="true"></span>我的车库</a>
-        <a href="#tips"><span data-icon="note" aria-hidden="true"></span>技巧卡</a>
+        <a href="#tips"><span data-icon="note" aria-hidden="true"></span>教程与技巧</a>
       </nav>
       <button class="btn small top-backup" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>备份<span class="backup-extra">与恢复</span></button>
     </div>
   </header>
 
   <main class="wrap">
-    <section class="hero" aria-labelledby="hero-title">
-      <img class="hero-art" src="assets/night-garage.jpg" alt="" fetchpriority="high">
-      <span class="hero-credit">本地离线封装 · 无剧透伴玩</span>
+    <section id="hero" class="hero" aria-labelledby="hero-title">
+      <img id="hero-art" class="hero-art" src="assets/night-garage.jpg" alt="" fetchpriority="high">
       <div class="hero-content">
-        <span class="hero-label"><span data-icon="shield" aria-hidden="true"></span>无剧透 · 不破衡</span>
-        <h1 id="hero-title">查车，不查路线。</h1>
-        <p>看懂遇见的车，追踪 WAiNK 扫描进度，记下用得上的技巧。<br>下一站，留给你自己发现。</p>
-        <div class="hero-actions">
-          <button class="btn primary" data-action="find"><span data-icon="search" aria-hidden="true"></span>查一辆车</button>
-          <button class="btn hero-secondary" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记一条技巧</button>
-        </div>
+        <h1 id="hero-title">留住你的探索，只需记录下来</h1>
       </div>
     </section>
 
@@ -58,25 +52,25 @@
         <header class="panel-head">
           <div class="panel-heading">
             <span class="section-icon mint" data-icon="catalog" id="vehicle-icon" aria-hidden="true"></span>
-            <div><h2 id="vehicle-title">车辆图鉴</h2><p id="vehicle-subtitle">只收录基础型号，不展示刷新地点或解锁路线。</p></div>
+            <div><h2 id="vehicle-title">车辆图鉴</h2><p id="vehicle-subtitle">收录基础款与 Standout 特别版，不展示刷新地点或解锁路线。</p></div>
           </div>
           <button id="compare-open" class="btn small" data-action="compare-open" disabled><span data-icon="compare" aria-hidden="true"></span>对比 <span id="compare-count" class="counter">0</span></button>
         </header>
 
-        <div id="garage-progress" class="garage-progress" hidden></div>
+        <div id="garage-tabs-bar" class="garage-tabs-bar" hidden></div>
 
         <div class="vehicle-controls">
           <div class="vehicle-search-row">
-            <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索车型</span><input id="vehicle-search" type="search" placeholder="搜官中名、英文名或现实原型（如法拉利、911）" maxlength="100"></label>
+            <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索车型</span><input id="vehicle-search" type="search" placeholder="搜官中名、英文名、特别版或现实原型（如法拉利、卡拉卡拉）" maxlength="100"></label>
             <label class="select"><span class="sr-only">车辆排序</span><select id="vehicle-sort"></select><span data-icon="chevron" aria-hidden="true"></span></label>
-            <button id="sort-direction" class="btn small sort-direction" data-action="sort-direction" aria-label="切换排序方向" title="切换排序方向">中文</button>
+            <button id="sort-direction" class="btn small sort-direction" data-action="sort-direction" aria-label="切换排序方向" title="切换排序方向">A–Z</button>
           </div>
           <div id="filters" class="filters" role="group" aria-label="车型分类"></div>
           <div class="vehicle-view-controls">
-            <div id="view-toggles" class="filters" role="group" aria-label="图鉴显示方式与迷雾开关"></div>
+            <div id="view-toggles" class="filters" role="group" aria-label="图鉴显示方式与版本筛选"></div>
             <div class="view-selects">
-              <label class="select media-filter"><span class="sr-only">WAiNK 扫描筛选</span><select id="scan-filter"><option value="all">不限扫描</option><option value="unscanned">未扫 WAiNK</option><option value="scanned">已扫 WAiNK</option><option value="wish">心愿单</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
-              <label class="select media-filter"><span class="sr-only">游戏图片筛选</span><select id="game-photo-filter"><option value="all">不限图片</option><option value="base-full-hd">基础款整车高清</option><option value="full-hd">整车高清图</option><option value="hd">高清游戏图</option><option value="no-full-hd">暂无整车高清</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
+              <label class="select media-filter"><span class="sr-only">收藏状态筛选</span><select id="collection-filter"><option value="all">不限收藏</option><option value="wish">仅看心愿单</option><option value="owned">仅看已入库</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
+              <label class="select media-filter"><span class="sr-only">游戏图片筛选</span><select id="game-photo-filter"><option value="all">不限图片</option><option value="base-full-hd">基础款整车高清</option><option value="full-hd">整车高清图</option><option value="hd">高清游戏图</option><option value="standout-img">有特别版独立图</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
             </div>
           </div>
         </div>
@@ -85,29 +79,29 @@
         <footer id="vehicle-footer" class="panel-footer"></footer>
       </section>
 
-      <section id="tips-panel" class="panel tips-panel" aria-labelledby="tips-title">
+      <section id="tips-panel" class="panel tips-panel" aria-labelledby="tips-title" hidden>
         <header class="panel-head">
           <div class="panel-heading">
             <span class="section-icon amber" data-icon="note" aria-hidden="true"></span>
-            <div><h2 id="tips-title">技巧卡</h2><p>只留纯机制，疑似坐标与剧透自动折叠。</p></div>
+            <div><h2 id="tips-title">教程与技巧</h2><p>官方操作教程与非剧透按键技巧；个人笔记自动折叠疑似坐标与剧透段落。</p></div>
           </div>
-          <button type="button" class="btn icon-btn" data-action="tip-new" aria-label="新建技巧卡" title="新建技巧卡"><span data-icon="plus" aria-hidden="true"></span></button>
+          <button type="button" class="btn small primary" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记一条笔记</button>
         </header>
         <div class="tip-controls">
-          <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索技巧或问题</span><input id="tip-search" type="search" placeholder="搜技巧、标签或待查问题" maxlength="150"></label>
-          <div id="tip-filters" class="filters" role="group" aria-label="技巧卡分类"></div>
+          <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索教程或技巧</span><input id="tip-search" type="search" placeholder="搜按键、驾驶操作、设置入口或个人笔记" maxlength="150"></label>
+          <div id="tip-filters" class="filters" role="group" aria-label="教程与技巧分类"></div>
         </div>
         <div id="tip-list" class="tip-list"></div>
-        <footer class="panel-footer"><button class="link-btn" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记下问题或技巧</button></footer>
+        <footer class="panel-footer"><span>所有教程均不含主线剧透、刷新坐标与破衡漏洞。</span><button class="link-btn" data-action="tip-new"><span data-icon="plus" aria-hidden="true"></span>记下新的操作笔记</button></footer>
       </section>
     </div>
 
     <aside class="local-banner" id="storage-note">
       <span class="local-icon" data-icon="lock" aria-hidden="true"></span>
-      <div><strong>你的记录只保存在这个浏览器</strong><p>包含车库、WAiNK 进度、心愿单、原图截图与技巧卡，换设备前可导出备份。</p></div>
+      <div><strong>你的记录只保存在这个浏览器</strong><p>包含我的车库、心愿单、原图截图与个人笔记，换设备前可导出备份。</p></div>
       <button class="btn small" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>管理备份</button>
     </aside>
-    <footer class="site-foot"><span>夜航车库 · 融合版（非官方）</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新车辆数据</button></footer>
+    <footer class="site-foot"><span>夜航车库 · 非官方伴玩手册</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新基础数据</button></footer>
   </main>
 
   <dialog id="dialog" aria-labelledby="dialog-title">
