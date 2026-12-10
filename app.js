@@ -4,14 +4,20 @@ const catalogEndpoint = "https://gtatown.com/creators/data/vehicles.json";
 const supportUrl = "https://support.rockstargames.com/articles/4jUHNdP22SmaKSF8DWqhXC/how-to-change-grand-theft-auto-vi-settings";
 const recordsKey = "night-garage.records.v1";
 const catalogKey = "night-garage.catalog.v4";
+const prefsKey = "night-garage.prefs.v2";
+
 const referenceById = window.GARAGE_REFERENCES ?? {};
 const gameEvidenceById = window.GARAGE_GAME_EVIDENCE ?? {};
 const supplementById = window.GARAGE_SOURCE_SUPPLEMENT ?? {};
+const fusionPatch = window.GARAGE_FUSION_PATCH ?? {prototypeZhOverrides: {}, prototypeZh: {}, disputes: {}, covers: {}, aliases: {}};
 const localCovers = window.GARAGE_LOCAL_COVERS ?? {};
 const localPhotos = window.NightGaragePhotos;
+
 const approvedMixedEditions = new Set(["vapid-ganado-70", "grotti-cheetah-95", "crest-kayak", "vapid-stanier-55", "dinka-enduro-72"]);
 const day = 86_400_000;
 const batchSize = 24;
+const WAINK_TARGET = 200;
+
 const classes = {
   "Sedans": ["轿车", "street"], "Coupes": ["双门车", "street"],
   "Muscle Cars": ["肌肉车", "sport"], "Sports Cars": ["跑车", "sport"], "Supercars": ["超跑", "sport"],
@@ -22,16 +28,20 @@ const classes = {
   "Emergency Vehicles": ["应急勤务", "emergency"], "Military Vehicles": ["军用载具", "military"],
   "Watercraft": ["船艇", "water"], "Aircraft": ["飞行载具", "air"],
 };
-const categories = {all: "全部", street: "轿车 / 双门", sport: "跑车 / 肌肉车", utility: "SUV / 越野", bike: "两轮车", water: "船艇", air: "飞行载具", emergency: "应急勤务", military: "军用载具"};
+const categories = {
+  all: "全部", street: "轿车 / 双门", sport: "跑车 / 肌肉车", utility: "SUV / 越野",
+  bike: "两轮车", water: "船艇", air: "飞行载具", emergency: "应急勤务", military: "军用载具"
+};
 const preview = ["albany-primo", "bravado-buffalo-07", "karin-futo-85", "bravado-bison", "benefactor-xls", "bravado-youga-74", "maibatsu-sanchez", "vapid-stanier-55"];
 const priceSamples = {
   "albany-primo": {sale: 600, register: 2250, source: "https://howtovideogame.com/gta-6-car-sell-values/"},
   "bravado-bison-3800": {sale: 3515, register: 13500, source: "https://howtovideogame.com/gta-6-car-sell-values/"},
   "karin-futo-85": {sale: 1430, register: 4750, source: "https://www.clevr.tools/gta-6/car-values"},
 };
+const trackerOptions = ["", "无追踪器", "标准追踪器", "高级追踪器", "特殊载具"];
 const ratingFields = ["speed", "acceleration", "handling", "offroad", "strength"];
 const labFields = {
-  estimatedKmh: ["换算极速", "换算极速", "km/h"],
+  estimatedKmh: ["换算极速（252车）", "换算极速", "km/h"],
   zeroToSixty: ["0–60 mph 加速", "起步加速", "秒"],
   quarterMile: ["四分之一英里用时", "¼ 英里", "秒"],
   stoppingMeters: ["刹停距离", "刹停", "m"],
@@ -39,27 +49,116 @@ const labFields = {
   corneringG: ["横向抓地", "横向抓地", "g"],
 };
 const priceFields = {
-  registerFee: ["登记费参考", "登记费"],
-  saleValue: ["出售参考（按下限）", "出售参考"],
+  saleValue: ["出售参考（按上限）", "出售参考"],
+  registerFee: ["登记费参考（低优先）", "登记费"],
 };
 const lowerFirst = new Set(["zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "registerFee"]);
+const neutralCompareFields = new Set(["weightKg", "gears"]);
+
+// 排序下拉顺序优化：核心五维 → 换算极速 → 出售上限 / 登记费 → 越野 / 综合 → 实验室指标 → 基础规格 → 实测速度（标注局限）
 const stats = {
-  speed: ["速度评分", "速度"], acceleration: ["加速评分", "加速"], handling: ["操控评分", "操控"],
-  strength: ["刚度 / 强度评分", "刚度"], cargo: ["载物空间", "载物"], offroad: ["越野评分", "越野"],
-  top_speed_mph: ["实测速度记录", "实测速度"], seats: ["座位数", "座位"],
-  roadScore: ["公路综合评分", "公路"], offroadScore: ["越野综合评分", "越野综合"],
-  weightKg: ["车重", "车重"], fuelLiters: ["油箱容量", "油箱"], gears: ["挡位数", "挡位"],
-  ...priceFields, ...labFields,
+  speed: ["速度评分", "速度"],
+  acceleration: ["加速评分", "加速"],
+  handling: ["操控评分", "操控"],
+  strength: ["刚度 / 强度评分", "刚度"],
+  cargo: ["载物空间", "载物"],
+  estimatedKmh: labFields.estimatedKmh,
+  saleValue: priceFields.saleValue,
+  registerFee: priceFields.registerFee,
+  offroad: ["越野评分", "越野"],
+  roadScore: ["公路综合评分", "公路"],
+  offroadScore: ["越野综合评分", "越野综合"],
+  zeroToSixty: labFields.zeroToSixty,
+  quarterMile: labFields.quarterMile,
+  stoppingMeters: labFields.stoppingMeters,
+  turnRadius: labFields.turnRadius,
+  corneringG: labFields.corneringG,
+  seats: ["座位数", "座位"],
+  weightKg: ["车重", "车重"],
+  fuelLiters: ["油箱容量", "油箱"],
+  gears: ["挡位数", "挡位"],
+  top_speed_mph: ["实测速度（仅54车·含船机）", "实测速度"],
 };
 const tableFields = ["speed", "acceleration", "handling", "strength", "cargo"];
-const coreComparison = [...tableFields, ...Object.keys(priceFields), "offroad", "top_speed_mph", "seats", "roadScore", "offroadScore", "weightKg", ...Object.keys(labFields)];
-const platforms = ["通用", "PS5", "Xbox Series X|S"];
-const starterTips = [
-  {id: "settings", title: "在哪里找到游戏设置？", answer: "打开暂停菜单，选择「设置」。手柄布局、显示、界面、镜头和音频都有独立分类。", tag: "操作", platform: "通用"},
-  {id: "subtitles", title: "在哪里调整字幕和界面？", answer: "暂停菜单 → 设置 → UI。缩放与可读性、字幕与说明文字、HUD 通知及计量单位，都可在这里查看。", tag: "界面", platform: "通用"},
-  {id: "controls", title: "哪些手柄设置可以单独调？", answer: "「控制方案」可分别查看步行、瞄准和不同载具的布局。瞄准与视角灵敏度、反转控制则在「控制器」分类。", tag: "操作", platform: "通用"},
-  {id: "camera", title: "驾驶镜头在哪里调整？", answer: "暂停菜单 → 设置 → 镜头。陆地和水上载具、飞行载具都有对应的镜头分类。", tag: "驾驶", platform: "通用"},
+const sortGroups = [
+  ["名称", [["nameZh", "车型名称（中文）"], ["nameEn", "英文原名（A–Z）"]]],
+  ["游戏评分", ["speed", "acceleration", "handling", "strength", "offroad", "roadScore", "offroadScore"]],
+  ["性能换算与实测", ["estimatedKmh", "zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "corneringG", "top_speed_mph"]],
+  ["规格与价格", ["cargo", "saleValue", "registerFee", "seats", "weightKg", "fuelLiters", "gears"]],
 ];
+const coreComparison = [
+  "speed", "acceleration", "handling", "strength", "cargo",
+  "estimatedKmh", "saleValue", "registerFee", "offroad",
+  "roadScore", "offroadScore", "seats", "weightKg", "fuelLiters", "gears",
+  "zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "corneringG", "top_speed_mph"
+];
+const platforms = ["通用", "PS5", "Xbox Series X|S"];
+
+// 融合方案二高实用无剧透机制卡 + 方案三官方设置卡
+const starterTips = [
+  {
+    id: "mech-waink", kind: "mech", tag: "机制", platform: "通用",
+    title: "快速唤出 WAiNK 扫车快捷键",
+    answer: "步行朝向车辆时，长按十字键「上」唤出 WAiNK，再按住 R1 / RB 即可直接扫描车况、安防警报与追踪器等级。扫满任意 200 款基础车即可推进 100% 收集进度。"
+  },
+  {
+    id: "mech-tracker", kind: "mech", tag: "追踪器", platform: "通用",
+    title: "追踪器三档规则（避免前期白忙活）",
+    answer: "1）无追踪器：前期最友好，可直接开回安全屋车库或拿去销赃；\n2）标准追踪器：限制直接进改装店，需先花登记费洗白登记后才能改装入库；\n3）高级追踪器：车速过慢或停留会持续向警方发送定位，前期未解锁高级工具前不建议强留。"
+  },
+  {
+    id: "mech-mask", kind: "mech", tag: "逃脱", platform: "通用",
+    title: "偷车戴面罩 + 后备箱常备换装降通缉",
+    answer: "GTA VI 警方对服装与外观特征有视觉记忆：动手前戴面罩可减缓识别速度；常用座驾的后备箱里备一套换装，脱离警方视线后换装能明显加快消星。"
+  },
+  {
+    id: "mech-atm", kind: "mech", tag: "经济", platform: "通用",
+    title: "大额现金随手存 ATM，减少意外损耗",
+    answer: "跑完正经差事或销赃拿到大额现金后，顺路通过 ATM 或手机存入账户，能避免意外被捕或重伤时按比例扣除随身现金。"
+  },
+  {
+    id: "settings", kind: "official", tag: "操作", platform: "通用", url: supportUrl,
+    title: "在哪里找到游戏设置？",
+    answer: "打开暂停菜单，选择「设置」。手柄布局、显示、界面、镜头和音频都有独立分类。"
+  },
+  {
+    id: "subtitles", kind: "official", tag: "界面", platform: "通用", url: supportUrl,
+    title: "在哪里调整字幕和界面？",
+    answer: "暂停菜单 → 设置 → UI。缩放与可读性、字幕与说明文字、HUD 通知及计量单位，都可在这里查看。"
+  },
+  {
+    id: "controls", kind: "official", tag: "操作", platform: "通用", url: supportUrl,
+    title: "哪些手柄设置可以单独调？",
+    answer: "「控制方案」可分别查看步行、瞄准和不同载具的布局。瞄准与视角灵敏度、反转控制则在「控制器」分类。"
+  },
+  {
+    id: "camera", kind: "official", tag: "驾驶", platform: "通用", url: supportUrl,
+    title: "驾驶镜头在哪里调整？",
+    answer: "暂停菜单 → 设置 → 镜头。陆地和水上载具、飞行载具都有对应的镜头分类。"
+  },
+];
+
+// 融合方案二的防剧透/去作弊正则检测引擎
+const SPOILER_PATTERNS = /坐标|刷新点|固定刷新|固定位置|白嫖点|必刷位置|地图左上|地图右下|地图右上|地图左下|密码是|车库密码|无限刷钱|复制bug|复制载具|金钱翻倍|卡bug|glitch|大结局|结局|背叛|死掉|最后一关/i;
+
+function splitSpoilerSentences(raw) {
+  const text = cleanText(raw, 2500);
+  if (!text) return {cleanText: "", maskedText: ""};
+  const parts = text.split(/(?<=[。！？!?\n；;])/);
+  const clean = [];
+  const masked = [];
+  for (const part of parts) {
+    const s = part.trim();
+    if (!s) continue;
+    if (SPOILER_PATTERNS.test(s)) masked.push(s);
+    else clean.push(s);
+  }
+  return {
+    cleanText: clean.join("\n"),
+    maskedText: masked.join("\n"),
+  };
+}
+
 const glyph = {
   brand: '<path d="M2.5 16.5h19M4 14.5l3.4-5.2h9.2l3.4 5.2M3 14.5h18v4.8H3zM6.5 16.8h1.3m8.4 0h1.3M8 5l4-2 4 2"/>',
   catalog: '<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm7 2h7m-7 4h7M6.5 9h.01m-.01 4h.01"/>',
@@ -81,6 +180,9 @@ const glyph = {
   water: '<path d="M12 3v11m0-10 6 8H6l6-8zM3 15h18l-3 5H6z"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   edit: '<path d="m4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4"/>',
+  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="2.5"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
+  fog: '<path d="M4 10h16M6 14h12M8 18h8M7 6h10"/>',
 };
 const iconsByType = {truck: "truck", motorcycle: "bike", bicycle: "bike", boat: "water", plane: "air", helicopter: "air"};
 const $ = id => document.getElementById(id);
@@ -137,18 +239,27 @@ function normalizeRecords(input) {
   const garage = new Map();
   const tips = new Map();
   const references = new Map();
+  const scanned = new Set();
+  const wishlist = new Set();
+
   for (const row of input.garage) {
     if (!row || !validId(row.id) || !cleanText(row.name, 140)) return null;
     garage.set(row.id, {
       id: row.id, name: cleanText(row.name, 140), note: cleanText(row.note, 800), photo: cleanPhoto(row.photo),
+      location: cleanText(row.location, 60),
+      tracker: trackerOptions.includes(row.tracker) ? row.tracker : "",
       register: number(row.register, 999_999_999), sale: number(row.sale, 999_999_999),
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
+    scanned.add(row.id);
   }
   for (const row of input.tips) {
     if (!row || !validId(row.id) || !cleanText(row.title, 120)) return null;
     tips.set(row.id, {
-      id: row.id, title: cleanText(row.title, 120), answer: cleanText(row.answer, 2500), tag: cleanText(row.tag, 22),
+      id: row.id, title: cleanText(row.title, 120),
+      answer: cleanText(row.answer, 2500),
+      masked: cleanText(row.masked, 2500),
+      tag: cleanText(row.tag, 22),
       platform: platforms.includes(row.platform) ? row.platform : "通用", url: safeLink(row.url),
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
@@ -160,7 +271,24 @@ function normalizeRecords(input) {
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  return {version: 1, garage: [...garage.values()], tips: [...tips.values()], references: [...references.values()]};
+  for (const id of input.scanned ?? []) {
+    if (validId(id)) scanned.add(id);
+  }
+  // 兼容 Site B (LEONIDA-DEX) 带时间戳的 scans 结构备份
+  for (const row of input.scans ?? []) {
+    if (row && validId(row.id) && row.scanned === true) scanned.add(row.id);
+  }
+  for (const id of input.wishlist ?? []) {
+    if (validId(id)) wishlist.add(id);
+  }
+  return {
+    version: 1,
+    garage: [...garage.values()],
+    tips: [...tips.values()],
+    references: [...references.values()],
+    scanned: [...scanned],
+    wishlist: [...wishlist],
+  };
 }
 
 function normalizeCatalog(input, fromSource = false) {
@@ -170,7 +298,6 @@ function normalizeCatalog(input, fromSource = false) {
   for (const item of input.entries) {
     if (!item || !validId(item.slug) || !Object.hasOwn(classes, item.class)) continue;
     if (fromSource) {
-      // These manually verified base models also appear in promotional editions.
       const standard = item.edition === "standard" || (approvedMixedEditions.has(item.slug) &&
         typeof item.edition === "string" && item.edition.split(";").some(edition => edition.trim() === "standard"));
       if (item.mode !== "story" || !standard || item.spoiler !== false) continue;
@@ -190,15 +317,21 @@ function normalizeCatalog(input, fromSource = false) {
   return rows.size ? {updated: input.updated, checkedAt: Number(input.checkedAt) || 0, entries: [...rows.values()]} : null;
 }
 
+// 修复原版一票否决熔断：按 slug 逐条安全合并，单车改名/下架不会拒绝整份更新
 function updateCatalogMeasurements(base, snapshot) {
   if (!base || !snapshot || snapshot.updated < base.updated) return null;
   const incoming = new Map(snapshot.entries.map(row => [row.slug, row]));
+  let matched = 0;
+  let skipped = 0;
   const entries = [];
   for (const model of base.entries) {
     const values = incoming.get(model.slug);
-    // A source refresh is for measurements. A missing or renamed entry isn't
-    // evidence that the verified base model changed or should disappear.
-    if (!values || values.name !== model.name) return null;
+    if (!values) {
+      skipped++;
+      entries.push({...model});
+      continue;
+    }
+    matched++;
     const row = {...model};
     for (const key of [...ratingFields, "seats", "top_speed_mph"]) {
       if (values[key] != null) row[key] = values[key];
@@ -206,29 +339,44 @@ function updateCatalogMeasurements(base, snapshot) {
     if (["RWD", "FWD", "AWD", "4WD"].includes(values.drivetrain)) row.drivetrain = values.drivetrain;
     entries.push(row);
   }
-  return {...snapshot, entries};
+  if (!matched) return null;
+  return {...snapshot, entries, matched, skipped};
 }
 
-const emptyRecords = {version: 1, garage: [], tips: [], references: []};
+const emptyRecords = {version: 1, garage: [], tips: [], references: [], scanned: [], wishlist: []};
 let records = normalizeRecords(readStorage(recordsKey)) ?? emptyRecords;
+const savedPrefs = readStorage(prefsKey) ?? {};
 const bundledCatalog = normalizeCatalog(window.GARAGE_CATALOG);
 const cachedCatalog = normalizeCatalog(readStorage(catalogKey));
 let catalog = updateCatalogMeasurements(bundledCatalog, cachedCatalog) ?? bundledCatalog;
+
 let vehicles = new Map();
 let vehicleCategory = "all";
+let garageTab = "owned"; // owned | scanned | wishlist
 let tipFilter = "all";
 let fullCatalog = false;
 let pageLimit = batchSize;
 let view = "catalog";
 let ascending = true;
-let catalogueLayout = "gallery";
+let catalogueLayout = savedPrefs.layout === "table" ? "table" : "gallery";
+let fogMode = Boolean(savedPrefs.fogMode);
+let compareDiffOnly = false;
 let toastTimer;
 let refreshing = false;
 const comparison = new Set();
 const openTips = new Set();
 const dialog = $("dialog");
-$('vehicle-sort').innerHTML = '<option value="name">车型名称</option>' + Object.entries(stats)
-  .map(([key, [label]]) => '<option value="' + key + '">' + label + '</option>').join('');
+
+function savePrefs() {
+  writeStorage(prefsKey, {layout: catalogueLayout, fogMode});
+}
+
+$("vehicle-sort").innerHTML = sortGroups.map(([groupLabel, items]) =>
+  '<optgroup label="' + groupLabel + '">' + items.map(item => {
+    const [key, label] = Array.isArray(item) ? item : [item, stats[item][0]];
+    return '<option value="' + key + '">' + label + '</option>';
+  }).join("") + '</optgroup>'
+).join("");
 
 function flash(text) {
   $("toast").textContent = text;
@@ -239,6 +387,18 @@ function flash(text) {
 
 function currentRecords() {
   return normalizeRecords(readStorage(recordsKey)) ?? records;
+}
+
+function isScanned(id) {
+  return records.scanned.includes(id) || records.garage.some(row => row.id === id);
+}
+
+function isWishlisted(id) {
+  return records.wishlist.includes(id);
+}
+
+function isFogged(row) {
+  return fogMode && !isScanned(row.slug);
 }
 
 function originalPhotoIds(persistedRecords) {
@@ -302,9 +462,12 @@ async function refreshCatalog(userInitiated = false) {
     const persisted = writeStorage(catalogKey, next);
     useCatalog();
     renderVehicles();
-    if (userInitiated) flash(persisted ? "车型参数已更新。车型清单和个人记录未改动。" : "参数已更新，本次数据未写入浏览器缓存。");
+    if (userInitiated) {
+      const note = next.skipped ? `（${next.matched} 款已同步，${next.skipped} 款保留本地基准）` : "";
+      flash(persisted ? `车型参数已更新${note}。个人记录未改动。` : "参数已更新，但未能写入浏览器缓存。");
+    }
   } catch {
-    if (userInitiated) flash(catalog ? "暂时无法更新，继续使用已有图鉴。" : "更新失败。车库和技巧卡仍能使用。");
+    if (userInitiated) flash(catalog ? "暂时无法连通外站更新，继续使用本地完整图鉴。" : "更新失败。车库和技巧卡仍能使用。");
   } finally {
     button.disabled = false;
     refreshing = false;
@@ -319,9 +482,10 @@ function useView(next, scroll = false) {
     pageLimit = batchSize;
     fullCatalog = false;
     $("vehicle-search").value = "";
-    $("vehicle-sort").value = "name";
+    $("vehicle-sort").value = "nameZh";
     ascending = true;
     $("game-photo-filter").value = "all";
+    $("scan-filter").value = "all";
   }
   document.querySelectorAll(".nav a").forEach(link => {
     if (link.hash === "#" + view) link.setAttribute("aria-current", "page");
@@ -329,8 +493,10 @@ function useView(next, scroll = false) {
   });
   $("workspace").classList.toggle("tips-view", view === "tips");
   $("vehicles-panel").hidden = view === "tips";
-  $("vehicle-title").textContent = view === "garage" ? "我的车库" : "车辆图鉴";
-  $("vehicle-subtitle").textContent = view === "garage" ? "只记录你拥有的车和自己的驾驶感受。" : "只收录基础型号，不展示刷新地点或解锁路线。";
+  $("vehicle-title").textContent = view === "garage" ? "我的车库与扫描进度" : "车辆图鉴";
+  $("vehicle-subtitle").textContent = view === "garage" ?
+    "追踪 WAiNK 200 台扫描目标，记录停放车库、追踪器实测与驾驶感受。" :
+    "277 款核验基础载具，不展示刷新地点或解锁路线。";
   $("vehicle-icon").innerHTML = icon(view === "garage" ? "garage" : "catalog");
   renderVehicles();
   renderTips();
@@ -342,13 +508,30 @@ function go(next, scroll = false) {
   useView(next, scroll);
 }
 
-function chip(text, action, value, active) {
-  return '<button class="chip" data-action="' + action + '" data-id="' + value +
+function chip(text, action, value, active, extraClass = "") {
+  return '<button class="chip' + (extraClass ? ' ' + extraClass : '') + '" data-action="' + action + '" data-id="' + value +
     '" aria-pressed="' + active + '">' + escapeHtml(text) + '</button>';
 }
 
 function link(url, text, css = "source") {
   return url ? '<a class="' + css + '" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="站外来源，可能包含本网站未展示的内容">' + text + '</a>' : "";
+}
+
+function roughValueTier(row) {
+  const high = row.prices?.saleValue?.high;
+  if (high != null) {
+    if (high >= 25000) return "$$$$";
+    if (high >= 12000) return "$$$";
+    if (high >= 5000) return "$$";
+    return "$";
+  }
+  if (row.speed != null) {
+    if (row.speed >= 7.2) return "$$$$";
+    if (row.speed >= 5.6) return "$$$";
+    if (row.speed >= 4.2) return "$$";
+    return "$";
+  }
+  return "待测";
 }
 
 function recordFor(id) {
@@ -361,9 +544,16 @@ function recordFor(id) {
   const guide = supp.garageGuide ?? {};
   const scan = supp.scanSpecs ?? {};
   const reviewedRatings = supp.reviewedRatings ?? {};
+  const overrideProtoZh = fusionPatch.prototypeZhOverrides?.[id] || "";
+  const patchedProtoZh = fusionPatch.prototypeZh?.[id] || "";
+  const disputes = fusionPatch.disputes?.[id] ?? {};
+  const reviewedCover = fusionPatch.covers?.[id] ?? null;
+  const aliases = fusionPatch.aliases?.[id] ?? [];
+
   if (model) {
     const merged = {
-      ...model, ref, evidence, supp, local, personal,
+      ...model, ref, evidence, supp, local, personal, disputes, reviewedCover, aliases,
+      prototypeZh: overrideProtoZh || supp.prototypeZh || patchedProtoZh,
       cargo: scan.cargo ?? evidence.cargo ?? ref.cargo ?? supp.cargo ?? guide.cargo ?? evidence.gtabossCargo?.cargo,
       seats: scan.seats ?? model.seats ?? evidence.seats ?? supp.gtadbSeats ?? guide.seats,
       drivetrain: model.drivetrain || evidence.drivetrain || guide.drivetrain,
@@ -380,7 +570,6 @@ function recordFor(id) {
       merged[key] = primaryValue ?? reviewedRatings[key] ?? guide[key];
       if (primaryValue == null && reviewedRatings[key] != null) merged.reviewedRatingsSource = reviewedRatings.source;
     }
-    // Some sources blanket-label a vehicle class. Trust a sourced score if one exists for this model.
     if (ratingFields.every(key => merged[key] == null)) merged.unshownRatingsSource = supp.unshownRatingsSource;
     for (const key of Object.keys(labFields)) merged[key] = supp[key];
     const sample = Object.hasOwn(priceSamples, id) ? priceSamples[id] : null;
@@ -388,10 +577,15 @@ function recordFor(id) {
       registerFee: referencePrice(evidence.registerText, sample?.register, evidence.registrationCost, evidence, sample?.source),
       saleValue: referencePrice(evidence.saleText, sample?.sale, evidence.sellValue, evidence, sample?.source),
     };
-    for (const key of Object.keys(priceFields)) merged[key] = merged.prices[key]?.low;
+    // 融合版排序修复：出售参考按区间上限排序，单点参考不参与区间混排；登记费按下限低优先
+    merged.registerFee = merged.prices.registerFee?.low ?? null;
+    merged.saleValue = merged.prices.saleValue?.isRange ? merged.prices.saleValue.high : null;
+    merged.saleValueLow = merged.prices.saleValue?.isRange ? merged.prices.saleValue.low : null;
+    // 争议字段统一退排并标「待核」
+    for (const key of Object.keys(disputes)) merged[key] = null;
     return merged;
   }
-  return local ? {slug: id, name: local.name, local, personal, ref, evidence, supp} : null;
+  return local ? {slug: id, name: local.name, local, personal, ref, evidence, supp, disputes, reviewedCover, aliases, prototypeZh: overrideProtoZh || patchedProtoZh} : null;
 }
 
 function chineseName(row) {
@@ -406,7 +600,7 @@ function chineseName(row) {
 
 function cataloguePhotos(row) {
   const photos = [...(row.supp.officialGallery ?? []), ...(row.evidence.gallery ?? [])];
-  return photos.sort((a, b) => Number(isBaseFullHdPhoto(b)) - Number(isBaseFullHdPhoto(a)) ||
+  const ordered = photos.sort((a, b) => Number(isBaseFullHdPhoto(b)) - Number(isBaseFullHdPhoto(a)) ||
     Number(isFullHdPhoto(b)) - Number(isFullHdPhoto(a)) ||
     Number(isHdPhoto(b)) - Number(isHdPhoto(a)) ||
     Number(Boolean(a.custom)) - Number(Boolean(b.custom)) || Number(isDetailPhoto(a)) - Number(isDetailPhoto(b))).map(photo => {
@@ -415,6 +609,8 @@ function cataloguePhotos(row) {
     const [full, thumb] = local;
     return {...photo, full, thumb, preview: full, original: photo.full};
   });
+  if (row.reviewedCover) ordered.unshift(row.reviewedCover);
+  return ordered;
 }
 
 function gamePhotos(row) {
@@ -461,8 +657,7 @@ function photoCredit(photo) {
   if (!photo?.url) return "";
   const licence = link(safeLink(photo.licenceUrl), escapeHtml(photo.licence)) || escapeHtml(photo.licence);
   return '<p class="photo-credit">原型实拍 · ' + escapeHtml(photo.caption) + ' · ' + escapeHtml(photo.credit) + ' · ' +
-    licence + ' · ' + link(safeLink(photo.url), "Wikimedia Commons 原图") +
-    ' · 已缩放</p>';
+    licence + ' · ' + link(safeLink(photo.url), "Wikimedia Commons 原图") + ' · 已缩放</p>';
 }
 
 function money(value) {
@@ -475,22 +670,25 @@ function referencePrice(listed, sampled, fallback, evidence, sampleSource) {
     const low = Number(values[1].replaceAll(",", ""));
     const high = values[2] ? Number(values[2].replaceAll(",", "")) : low;
     if (Number.isSafeInteger(low) && Number.isSafeInteger(high) && low <= high) {
-      return {low, high, source: evidence.gtabase, label: "GTABase"};
+      return {low, high, isRange: Boolean(values[2]), source: evidence.gtabase, label: "GTABase"};
     }
   }
-  if (sampled != null) return {low: sampled, high: sampled, source: sampleSource, label: "社区记录"};
-  if (fallback != null) return {low: fallback, high: fallback, source: evidence.op, label: "OP.GG"};
+  if (sampled != null) return {low: sampled, high: sampled, isRange: false, source: sampleSource, label: "社区记录"};
+  if (fallback != null) return {low: fallback, high: fallback, isRange: false, source: evidence.op, label: "OP.GG"};
   return null;
 }
 
-function statText(row, key) {
-  if (key === "cargo" && row.cargoDisputed) return "待核";
+function statText(row, key, respectFog = true) {
+  if (respectFog && isFogged(row)) return "•••";
+  if (row.disputes?.[key] || (key === "cargo" && row.cargoDisputed)) return "待核";
   if (row.unshownRatingsSource && ratingFields.includes(key)) return "未展示";
-  if (row[key] == null) return "—";
   if (Object.hasOwn(priceFields, key)) {
-    const {low, high} = row.prices[key];
+    const entry = row.prices?.[key];
+    if (!entry) return "—";
+    const {low, high} = entry;
     return money(low) + (high > low ? "–" + high.toLocaleString("zh-CN") : "");
   }
+  if (row[key] == null) return "—";
   if (key === "top_speed_mph") return (row[key] * 1.609344).toFixed(1) + " km/h";
   if (key === "cargo") return row[key] + " 格";
   if (key === "seats") return row[key] + " 座";
@@ -500,6 +698,14 @@ function statText(row, key) {
   if (key === "roadScore" || key === "offroadScore") return row[key].toLocaleString("zh-CN");
   if (Object.hasOwn(labFields, key)) return row[key].toFixed(2) + " " + labFields[key][2];
   return row[key].toFixed(1);
+}
+
+function scanButton(vehicle) {
+  const scanned = isScanned(vehicle.slug);
+  const label = scanned ? "已扫 WAiNK（点击取消）" : "标记已扫 WAiNK";
+  return '<button class="square' + (scanned ? ' scan-on' : '') + '" data-action="scan-toggle" data-id="' + vehicle.slug +
+    '" aria-pressed="' + scanned + '" title="' + label + '" aria-label="' + label + '：' + escapeHtml(vehicle.name) + '">' +
+    icon("scan") + '</button>';
 }
 
 function garageButton(vehicle) {
@@ -523,8 +729,8 @@ function menuPhotoLabel(row) {
 }
 
 function prototypeSummary(row) {
-  return row.prototype || row.supp.prototypeZh ||
-    (row.supp.styleReference ? "造型参照：" + row.supp.styleReference : "");
+  if (row.prototypeZh && row.prototype) return row.prototypeZh + " · " + row.prototype;
+  return row.prototypeZh || row.prototype || (row.supp.styleReference ? "造型参照：" + row.supp.styleReference : "");
 }
 
 function prototypeSource(row) {
@@ -549,6 +755,9 @@ function cargoSource(row) {
 }
 
 function metricSource(row, key) {
+  if (isFogged(row)) return "";
+  const dispute = row.disputes?.[key];
+  if (dispute) return link(dispute.url, dispute.label || "冲突证据");
   if (key === "cargo") return cargoSource(row);
   if (key === "top_speed_mph" && row[key] != null) return link(row.url + "#:~:text=Fastest%20we%20hit", "GTA Town 实测来源");
   return priceSource(row, key);
@@ -573,17 +782,30 @@ function renderVehicle(vehicle, order, photoFilter) {
   const referenceLabel = menuPhotoLabel(vehicle);
   const photoLabel = photo ? "查看游戏大图" : "查看" + referenceLabel;
   const badge = photo ? photoBadge(photo) : referenceLabel;
+  const fogged = isFogged(vehicle);
+
   const image = thumb ? '<button class="model-icon model-thumb" type="button" data-action="' + photoAction + '" data-id="' + vehicle.slug +
     '" data-frame="' + frame + '" aria-label="' + photoLabel + '：' + escapeHtml(vehicle.name) + '">' + gameImage(thumb, "", true) +
     '<span class="thumb-badge">' + badge + '</span></button>' :
     '<span class="model-icon no-vehicle-photo" title="未找到可在本站展示的游戏图">' + icon(iconsByType[vehicle.type] ?? "car") +
     (vehicle.supp.menuPhotoUrl ? link(vehicle.supp.menuPhotoUrl, "菜单图参考") : '<small>暂无游戏图</small>') + '</span>';
+
   const note = view === "garage" && vehicle.local?.note ? '<p class="row-note">' + escapeHtml(vehicle.local.note) + '</p>' : "";
-  const values = tableFields.map(key => '<span class="value' + (vehicle[key] == null ? ' empty' : '') +
+  const extraTags = [];
+  if (fogged) extraTags.push('<span class="pill-tag fog">迷雾 · 粗估 ' + roughValueTier(vehicle) + '</span>');
+  if (vehicle.local?.location) extraTags.push('<span class="pill-tag">' + escapeHtml(vehicle.local.location) + '</span>');
+  if (vehicle.local?.tracker) extraTags.push('<span class="pill-tag amber">' + escapeHtml(vehicle.local.tracker) + '</span>');
+  if (isWishlisted(vehicle.slug)) extraTags.push('<span class="pill-tag amber">心愿单</span>');
+
+  const values = tableFields.map(key => '<span class="value' + ((vehicle[key] == null || fogged) ? ' empty' : '') +
     (key === order ? ' active-value' : '') +
     '"><span class="mobile-label">' + stats[key][1] + '</span>' + statText(vehicle, key) + '</span>').join("");
-  const extraValue = order !== "name" && !tableFields.includes(order) ?
-    '<p class="model-sorted-value">' + stats[order][1] + ' <strong>' + statText(vehicle, order) + '</strong></p>' : "";
+
+  const saleNote = order === "saleValue" && !fogged && vehicle.prices?.saleValue && !vehicle.prices.saleValue.isRange ?
+    ' <small class="muted">单点参考 · 不参与区间排序</small>' : "";
+  const extraValue = !["nameZh", "nameEn"].includes(order) && !tableFields.includes(order) ?
+    '<p class="model-sorted-value">' + stats[order][1] + ' <strong>' + statText(vehicle, order) + '</strong>' + saleNote + '</p>' : "";
+
   const [zh, zhLabel] = chineseName(vehicle);
   const gameName = vehicle.supp.gameZh;
   const alias = gameName && gameName !== vehicle.name ? '<span class="model-alias">' + escapeHtml(vehicle.name) + '</span>' :
@@ -591,74 +813,163 @@ function renderVehicle(vehicle, order, photoFilter) {
       (vehicle.supp.officialZh ? ' <span class="alias-origin">官译</span>' : '') + '</span>' : "";
   const prototype = prototypeSummary(vehicle);
   const original = prototype ? '<p class="model-prototype" title="' + escapeHtml(prototype) + '">' + escapeHtml(prototype) + '</p>' : "";
+
   return '<article class="vehicle-row"><div class="model">' + image +
     '<div class="model-info"><button class="model-title" type="button" data-action="vehicle" data-id="' + vehicle.slug + '">' +
     escapeHtml(gameName || vehicle.name) + '</button>' + alias + original + extraValue + '<div class="model-meta"><span>' + givenClass + '</span>' +
-    link(vehicle.url, "Data: GTA Town") + note + '</div></div></div>' + values +
-    '<div class="row-actions">' + garageButton(vehicle) + compareButton(vehicle) + '</div></article>';
+    extraTags.join("") + link(vehicle.url, "GTA Town") + note + '</div></div></div>' + values +
+    '<div class="row-actions">' + scanButton(vehicle) + garageButton(vehicle) + compareButton(vehicle) + '</div></article>';
+}
+
+function renderGarageProgress() {
+  const box = $("garage-progress");
+  if (view !== "garage") {
+    box.hidden = true;
+    return;
+  }
+  const scannedBaseCount = [...vehicles.keys()].filter(id => isScanned(id)).length;
+  const pct = Math.min(100, (scannedBaseCount / WAINK_TARGET) * 100);
+  box.hidden = false;
+  box.innerHTML =
+    '<div class="progress-top"><span>WAiNK 扫描进度（100% 收集目标）</span><strong>' + scannedBaseCount + ' / ' + WAINK_TARGET +
+    '（' + pct.toFixed(0) + '%）</strong></div>' +
+    '<div class="progress-track" role="progressbar" aria-valuenow="' + scannedBaseCount + '" aria-valuemin="0" aria-valuemax="' + WAINK_TARGET + '">' +
+    '<div class="progress-fill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+    '<div class="garage-tabs" role="group" aria-label="车库视图切换">' +
+    chip("已入库（" + records.garage.length + "）", "garage-tab", "owned", garageTab === "owned") +
+    chip("已扫 WAiNK（" + scannedBaseCount + "）", "garage-tab", "scanned", garageTab === "scanned") +
+    chip("心愿单（" + records.wishlist.length + "）", "garage-tab", "wishlist", garageTab === "wishlist") +
+    '</div>';
 }
 
 function renderVehicles() {
   const isGarage = view === "garage";
+  renderGarageProgress();
+
   const query = $("vehicle-search").value.toLowerCase().trim();
   const order = $("vehicle-sort").value;
   const photoFilter = $("game-photo-filter").value;
-  const isSampler = !isGarage && !query && !fullCatalog && photoFilter === "all" && vehicleCategory === "all" && order === "name" && ascending;
-  const all = isGarage ? records.garage.map(row => recordFor(row.id)) :
-    isSampler ? preview.map(id => recordFor(id)).filter(Boolean) : [...vehicles.values()].map(row => recordFor(row.slug));
+  const scanFilter = $("scan-filter").value;
+  const isNameOrder = order === "nameZh" || order === "nameEn";
+  const isSampler = !isGarage && !query && !fullCatalog && photoFilter === "all" && scanFilter === "all" &&
+    vehicleCategory === "all" && order === "nameZh" && ascending;
+
+  let all;
+  if (isGarage) {
+    const ids = garageTab === "owned" ? records.garage.map(r => r.id) :
+      garageTab === "scanned" ? [...vehicles.keys()].filter(id => isScanned(id)) :
+      records.wishlist;
+    all = ids.map(id => recordFor(id)).filter(Boolean);
+  } else {
+    all = isSampler ? preview.map(id => recordFor(id)).filter(Boolean) :
+      [...vehicles.values()].map(row => recordFor(row.slug));
+  }
+
   const normalized = value => String(value ?? "").toLowerCase().replace(/[^a-z0-9\p{Letter}\p{Number}]+/gu, " ").trim();
   const words = normalized(query).split(/\s+/).filter(Boolean);
-  const options = (isGarage ? all : [...vehicles.values()]);
+  const options = isGarage ? all : [...vehicles.values()];
   const available = new Set(options.map(row => classes[row.class]?.[1]));
+
   $("filters").innerHTML = Object.entries(categories).filter(([id]) => id === "all" || available.has(id))
     .map(([id, text]) => chip(text, "vehicle-filter", id, id === vehicleCategory)).join("");
-  $("view-toggles").innerHTML = chip("图鉴", "vehicle-layout", "gallery", catalogueLayout === "gallery") +
-    chip("参数表", "vehicle-layout", "table", catalogueLayout === "table");
+
+  $("view-toggles").innerHTML =
+    chip("图鉴", "vehicle-layout", "gallery", catalogueLayout === "gallery") +
+    chip("参数表", "vehicle-layout", "table", catalogueLayout === "table") +
+    chip(fogMode ? "迷雾识货：开" : "迷雾识货", "fog-toggle", "toggle", fogMode, "amber");
+
+  $("scan-filter").parentElement.hidden = isGarage;
+
   const visibleRows = all.filter(row => {
     if (vehicleCategory !== "all" && classes[row.class]?.[1] !== vehicleCategory) return false;
-    if (photoFilter === "game" && !gamePhotos(row).length) return false;
+    if (!isGarage) {
+      if (scanFilter === "unscanned" && isScanned(row.slug)) return false;
+      if (scanFilter === "scanned" && !isScanned(row.slug)) return false;
+      if (scanFilter === "wish" && !isWishlisted(row.slug)) return false;
+    }
     if (photoFilter === "base-full-hd" && !gamePhotos(row).some(isBaseFullHdPhoto)) return false;
     if (photoFilter === "full-hd" && !gamePhotos(row).some(isFullHdPhoto)) return false;
-    if (photoFilter === "no-full-hd" && gamePhotos(row).some(isFullHdPhoto)) return false;
     if (photoFilter === "hd" && !hasHdPhoto(row)) return false;
-    if (photoFilter === "no-hd" && hasHdPhoto(row)) return false;
-    const haystack = normalized([row.name, row.supp.gameZh, row.supp.officialZh, row.supp.zh, row.supp.labZh, row.personal?.zh, row.ref.zh,
-      row.manufacturer, row.prototype, row.supp.prototypeZh, row.supp.styleReference,
-      row.class, classes[row.class]?.[0], isGarage ? row.local?.note : ""].join(" "));
+    if (photoFilter === "no-full-hd" && gamePhotos(row).some(isFullHdPhoto)) return false;
+
+    const haystack = normalized([
+      row.name, row.supp.gameZh, row.supp.officialZh, row.supp.zh, row.supp.labZh, row.personal?.zh, row.ref.zh,
+      ...(row.aliases ?? []),
+      row.manufacturer, row.prototype, row.prototypeZh, row.supp.styleReference,
+      row.class, classes[row.class]?.[0],
+      row.local?.location, row.local?.tracker, isGarage ? row.local?.note : ""
+    ].join(" "));
     return words.every(word => haystack.includes(word));
   }).sort((a, b) => {
-    const byName = a.name.replace(/^'\d+ /, "").localeCompare(b.name.replace(/^'\d+ /, ""), "en", {numeric: true});
-    if (order === "name") return ascending ? byName : -byName;
-    if (a[order] == null) return b[order] == null ? byName : 1;
+    const byNameZh = (a.supp.gameZh || a.name).replace(/^'\d+/, "").localeCompare(
+      (b.supp.gameZh || b.name).replace(/^'\d+/, ""), "zh-CN", {numeric: true});
+    const byNameEn = a.name.replace(/^'\d+ /, "").localeCompare(b.name.replace(/^'\d+ /, ""), "en", {numeric: true});
+
+    if (order === "nameZh") return ascending ? byNameZh : -byNameZh;
+    if (order === "nameEn") return ascending ? byNameEn : -byNameEn;
+
+    // 修复方案一迷雾模式漏洞：开启迷雾时，未扫描车辆不暴露隐藏数值排名，排在已解锁车之后并按名称排列
+    const aHidden = isFogged(a);
+    const bHidden = isFogged(b);
+    if (aHidden || bHidden) {
+      if (aHidden && bHidden) return byNameZh;
+      return aHidden ? 1 : -1;
+    }
+
+    if (a[order] == null) return b[order] == null ? byNameZh : 1;
     if (b[order] == null) return -1;
-    return (ascending ? a[order] - b[order] : b[order] - a[order]) || byName;
+    const diff = ascending ? a[order] - b[order] : b[order] - a[order];
+    if (diff !== 0) return diff;
+    // 出售参考上限相同时，用下限作次级排序
+    if (order === "saleValue" && a.saleValueLow != null && b.saleValueLow != null && a.saleValueLow !== b.saleValueLow) {
+      return ascending ? a.saleValueLow - b.saleValueLow : b.saleValueLow - a.saleValueLow;
+    }
+    return byNameZh;
   });
-  const labeled = order === "name" ? "车型名称" : stats[order][0];
-  $("sort-direction").textContent = order === "name" ? (ascending ? "A–Z" : "Z–A") : (ascending ? "升序" : "降序");
+
+  const labeled = order === "nameZh" ? "中文车名" : order === "nameEn" ? "英文原名" : stats[order][0];
+  $("sort-direction").textContent = order === "nameZh" ? (ascending ? "A–Z" : "Z–A") :
+    order === "nameEn" ? (ascending ? "A–Z" : "Z–A") : (ascending ? "升序" : "降序");
   $("sort-direction").setAttribute("aria-label", labeled + "当前" + (ascending ? "升序" : "降序") + "，点击切换");
-  const heading = isGarage ? "已入库 " + records.garage.length + " 辆" : isSampler ? "基础车型速览" : "符合条件 " + visibleRows.length + " 辆";
-  const caption = order === "name" ? "评分 / 10 · 载物按格" : "按" + labeled + "排序 · 未知排在最后";
+
+  const heading = isGarage ?
+    (garageTab === "owned" ? "已入库 " + records.garage.length + " 辆" :
+      garageTab === "scanned" ? "已扫 WAiNK " + visibleRows.length + " 辆" :
+      "心愿单 " + records.wishlist.length + " 辆") :
+    isSampler ? "基础车型速览（点下方展开全部 277 辆）" : "符合条件 " + visibleRows.length + " 辆";
+
+  const caption = isNameOrder ? "评分 / 10 · 载物按格" :
+    "按" + labeled + "排序 · 未知排最后" + (fogMode ? "（迷雾未扫车不参与精排）" : "");
+
   const summary = $("vehicle-summary");
   summary.classList.toggle("show-quick-sort", catalogueLayout === "gallery");
   summary.innerHTML = '<strong>' + heading + '</strong><span>' + caption + '</span>' +
-    '<div class="quick-sort" role="group" aria-label="按指标排序">' +
-    tableFields.map(key => statHeader(key, key === "cargo" ? stats[key][0] : stats[key][1], order)).join("") + '</div>';
-  const isFiltered = Boolean(query || vehicleCategory !== "all" || photoFilter !== "all");
+    '<div class="quick-sort" role="group" aria-label="按指标快捷排序">' +
+    [...tableFields, "estimatedKmh", "saleValue"].map(key => statHeader(key, stats[key][1], order)).join("") + '</div>';
+
+  const isFiltered = Boolean(query || vehicleCategory !== "all" || photoFilter !== "all" || scanFilter !== "all");
   const empty = !catalog && !isGarage ?
     '<strong>车辆图鉴需要更新</strong><span>联网同步后即可查车，个人记录不受影响。</span>' :
-    !isFiltered && isGarage ? '<strong>车库还是空的</strong><span>在图鉴里点车型右侧的「＋」即可入库。</span>' :
-    '<strong>没有找到符合条件的车</strong><span>试试输入更短的车型名，或放宽分类和图片筛选。</span>';
-  const suffix = visibleRows.length > pageLimit ? '<button class="link-btn" data-action="more">显示更多</button>' : "";
+    !isFiltered && isGarage ?
+      (garageTab === "owned" ? '<strong>车库还是空的</strong><span>在图鉴里点车型右侧的「＋」即可入库。</span>' :
+        garageTab === "scanned" ? '<strong>还没有 WAiNK 扫描记录</strong><span>点车型右侧的扫描图标即可记录。</span>' :
+        '<strong>心愿单还是空的</strong><span>打开车型详情即可加入心愿单。</span>') :
+    '<strong>没有找到符合条件的车</strong><span>试试输入更短的车型名，或放宽分类和筛选条件。</span>';
+
+  const suffix = visibleRows.length > pageLimit ? '<button class="link-btn" data-action="more">显示更多（余 ' + (visibleRows.length - pageLimit) + ' 辆）</button>' : "";
   $("vehicle-list").className = catalogueLayout === "gallery" ? "vehicle-gallery-layout" : "vehicle-table-layout";
   $("vehicle-list").innerHTML = visibleRows.length ?
-    '<div class="table-header">' + statHeader("name", "车型", order) + tableFields.map(key => statHeader(key, stats[key][1], order)).join("") +
-    '<span>记录 / 对比</span></div><div class="vehicle-rows">' +
-    visibleRows.slice(0, pageLimit).map(row => renderVehicle(row, order, photoFilter)).join("") + '</div>' : '<div class="empty-state">' + empty + '</div>';
+    '<div class="table-header">' + statHeader("nameZh", "车型", order) + tableFields.map(key => statHeader(key, stats[key][1], order)).join("") +
+    '<span>扫 / 存 / 比</span></div><div class="vehicle-rows">' +
+    visibleRows.slice(0, pageLimit).map(row => renderVehicle(row, order, photoFilter)).join("") + '</div>' :
+    '<div class="empty-state">' + empty + '</div>';
+
   $("vehicle-footer").innerHTML = isGarage ?
-    (records.garage.length ? '<span>你的驾驶备注不参与车型评分。</span>' : '<button class="link-btn" data-action="find">返回图鉴查车</button>') + suffix :
+    (all.length ? '<span>你的驾驶备注与追踪器实测均只存在本机。</span>' : '<button class="link-btn" data-action="find">返回图鉴查车</button>') + suffix :
     !catalog ? '<button class="link-btn" data-action="refresh">更新车辆数据</button>' :
-    '<span>基础载具库 · ' + vehicles.size + ' 条</span>' +
-    (isSampler ? '<button class="link-btn" data-action="catalog-all">浏览基础载具</button>' : suffix);
+    '<span>基础载具库 · ' + vehicles.size + ' 条 · 已扫 ' + [...vehicles.keys()].filter(id => isScanned(id)).length + ' / ' + WAINK_TARGET + '</span>' +
+    (isSampler ? '<button class="link-btn" data-action="catalog-all">浏览全部 277 款载具</button>' : suffix);
+
   $("compare-open").disabled = comparison.size < 2;
   $("compare-count").textContent = comparison.size;
 }
@@ -692,29 +1003,37 @@ function statHeader(key, label, order) {
 function renderTips() {
   const query = $("tip-search").value.toLowerCase().trim();
   const cards = [
-    ...[...records.tips].sort((a, b) => b.updated - a.updated),
-    ...starterTips.map(tip => ({...tip, official: true, url: supportUrl})),
+    ...[...records.tips].sort((a, b) => b.updated - a.updated).map(tip => ({...tip, kind: "mine"})),
+    ...starterTips,
   ].filter(tip => {
-    if (tipFilter === "mine" && tip.official) return false;
+    if (tipFilter === "mine" && tip.kind !== "mine") return false;
+    if (tipFilter === "mech" && tip.kind !== "mech") return false;
     if (tipFilter === "todo" && tip.answer) return false;
     return [tip.title, tip.answer, tip.tag, tip.platform].join(" ").toLowerCase().includes(query);
   });
-  $("tip-filters").innerHTML = [["all", "全部"], ["mine", "我的"], ["todo", "待查"]]
+  $("tip-filters").innerHTML = [["all", "全部"], ["mech", "实用机制"], ["mine", "我的"], ["todo", "待查"]]
     .map(([id, label]) => chip(label, "tip-filter", id, id === tipFilter)).join("");
   $("tip-list").innerHTML = cards.length ? cards.map(tip => {
-    const key = (tip.official ? "official:" : "") + tip.id;
+    const key = tip.kind + ":" + tip.id;
+    const maskedHtml = tip.masked ?
+      '<details class="spoiler-fold"><summary>已自动折叠疑似坐标 / 破衡 / 剧透段落（点击展开）</summary><p>' +
+      escapeHtml(tip.masked) + '</p></details>' : "";
     return '<details class="tip-card" data-key="' + key + '"' + (openTips.has(key) ? ' open' : '') +
       '><summary><span>' + escapeHtml(tip.title) + '<span class="tip-meta">' +
       (tip.tag ? '<span class="tag">' + escapeHtml(tip.tag) + '</span>' : '') +
       '<span>' + escapeHtml(tip.platform) + '</span>' +
-      (tip.official ? '<span>官方资料</span>' : !tip.answer ? '<span class="tag todo">待查</span>' : '') +
+      (tip.kind === "mech" ? '<span class="tag mech">无剧透机制</span>' :
+        tip.kind === "official" ? '<span>官方资料</span>' :
+        !tip.answer && !tip.masked ? '<span class="tag todo">待查</span>' : '') +
       '</span></span>' + icon("chevron") + '</summary><p class="tip-answer">' +
-      (tip.answer ? escapeHtml(tip.answer) : "答案还没记下来。找到以后可以补到这张卡。") +
-      '</p><div class="tip-actions">' +
-      link(tip.url, tip.official ? "Rockstar 客户支持" : "看原链接（站外）") +
-      (tip.official ? '' : '<button class="link-btn" data-action="tip-edit" data-id="' + tip.id + '">编辑</button>') +
+      (tip.answer ? escapeHtml(tip.answer) :
+        tip.masked ? "（该笔记正文均触发防剧透规则，已完整移入下方折叠保护区）" :
+        "答案还没记下来。找到以后可以补到这张卡。") +
+      '</p>' + maskedHtml + '<div class="tip-actions">' +
+      link(tip.url, tip.kind === "official" ? "Rockstar 客户支持" : "看原链接（站外）") +
+      (tip.kind === "mine" ? '<button class="link-btn" data-action="tip-edit" data-id="' + tip.id + '">编辑</button>' : '') +
       '</div></details>';
-  }).join("") : '<div class="empty-state"><strong>这里还没有符合条件的卡片</strong><span>可以先记下一个想查的问题。</span></div>';
+  }).join("") : '<div class="empty-state"><strong>这里还没有符合条件的卡片</strong><span>可以先记下一个想查的问题或小红书技巧。</span></div>';
 }
 
 function openDialog(title, markup, wide = false) {
@@ -732,6 +1051,10 @@ function vehicleDetails(id) {
   const personalPrice = row.local && (row.local.sale != null || row.local.register != null);
   const photos = gamePhotos(row);
   const photo = photos[0];
+  const fogged = isFogged(row);
+  const scanned = isScanned(id);
+  const wished = isWishlisted(id);
+
   const extras = (row.supp.officialCloseups ?? []).map((shot, index) =>
     '<button class="picture-choice" data-action="vehicle-photo" data-id="' + id + '" data-frame="' +
     (photos.length + index) + '" aria-label="查看官方改装细节原图">' + gameImage(shot.thumb, "", true) + '</button>').join("");
@@ -750,22 +1073,40 @@ function vehicleDetails(id) {
   const prototype = prototypePhoto(row);
   const guide = row.supp.garageGuide;
   const scan = row.supp.scanSpecs;
-  const cargoDispute = row.cargoDisputed ? '<p class="dialog-copy">载物格资料不一致，暂不参与排序：' +
+
+  const disputeEntries = !fogged ? Object.entries(row.disputes ?? {}) : [];
+  const conflictHtml = disputeEntries.length ? disputeEntries.map(([fieldKey, info]) =>
+    '<p class="conflict-note"><strong>' + escapeHtml(stats[fieldKey]?.[0] || fieldKey) + '待核：</strong>' +
+    escapeHtml(info.note) + ' ' + link(info.url, info.label || "冲突证据") + '</p>'
+  ).join("") : "";
+  const cargoDispute = (!fogged && row.cargoDisputed) ? '<p class="dialog-copy">载物格资料不一致，暂不参与排序：' +
     link(row.evidence.gtabase, 'GTABase：' + row.evidence.cargo + ' 格') + ' · ' +
     link(row.evidence.gtabossCargo.cargoSource, 'GTA Boss：' + row.evidence.gtabossCargo.cargo + ' 格') + '</p>' : '';
-  const scanCorroboration = scan?.note ?
+  const scanCorroboration = (!fogged && scan?.note) ?
     '<p class="dialog-copy">' + escapeHtml(scan.note) +
       (row.evidence.gtabossCargo?.cargo === scan.cargo ?
         ' ' + link(row.evidence.gtabossCargo.cargoSource, "GTA Boss 交叉核对") : '') + '</p>' : '';
-  const labs = row.supp.labSource ? '<p class="dialog-copy"><strong>按游戏内数据换算</strong> · Xbox 1.0.2.1；不是实测。0–60 mph 约为 0–96.6 km/h。' +
+
+  const fogBanner = fogged ?
+    '<p class="conflict-note">当前已开启「迷雾识货」且该车尚未扫描 WAiNK，已隐藏精确参数与价格，仅显示粗估档位 <strong>' +
+    roughValueTier(row) + '</strong>。扫描后点击下方「记为已扫 WAiNK」即可解锁全部数据。</p>' : "";
+
+  const labs = (!fogged && row.supp.labSource) ? '<p class="dialog-copy"><strong>按游戏内数据换算</strong> · Xbox 1.0.2.1；不是实测。0–60 mph 约为 0–96.6 km/h。' +
     ' ' + link(row.supp.labSource, "换算指标来源") + '</p>' + metricCards(row, Object.keys(labFields)) : "";
-  openDialog(row.name,
+
+  const personalMeta = [];
+  if (row.local?.location) personalMeta.push('停放车库：' + escapeHtml(row.local.location));
+  if (row.local?.tracker) personalMeta.push('实测追踪器：' + escapeHtml(row.local.tracker));
+
+  openDialog(row.supp.gameZh ? row.supp.gameZh + " · " + row.name : row.name,
     '<p class="dialog-copy">' + escapeHtml(classes[row.class]?.[0] || "个人记录") +
-      (row.manufacturer ? ' · ' + escapeHtml(row.manufacturer) : '') + '</p>' +
+      (row.manufacturer ? ' · ' + escapeHtml(row.manufacturer) : '') +
+      (personalMeta.length ? ' · ' + personalMeta.join(' · ') : '') + '</p>' +
+      fogBanner +
       '<dl class="vehicle-facts"><dt>中文名称</dt><dd>' + naming + storeName + personalName + '</dd><dt>现实原型</dt><dd>' +
+      (row.prototypeZh ? '<strong>' + escapeHtml(row.prototypeZh) + '</strong>' + (row.prototype ? '<br>' : '') : '') +
       (row.prototype ? escapeHtml(row.prototype) + ' <span class="muted">（社区考据）</span> ' + link(prototypeSource(row), "原型来源") : '') +
-      (row.supp.prototypeZh ? (row.prototype ? '<br>' : '') + escapeHtml(row.supp.prototypeZh) + ' ' + link(row.supp.prototypeZhSource || row.supp.zhSource, "中文原型考据") : '') +
-      (!row.prototype && !row.supp.prototypeZh ? '未核验' : '') +
+      (!row.prototype && !row.prototypeZh ? '未核验' : '') +
       (row.supp.styleReference ? '<br>同类造型参照：' + escapeHtml(row.supp.styleReference) + ' ' +
         link(row.supp.styleReferenceSource, "外观对照来源") : '') +
       (row.ref.alternate ? '<br>另一来源指出 ' + escapeHtml(row.ref.alternate) + ' ' + link(row.ref.alternateSource, "另一考据来源") : '') +
@@ -774,9 +1115,10 @@ function vehicleDetails(id) {
       (row.ref.offsiteHd ? '<p class="dialog-copy">' + offsiteHdLink(row) + '</p>' : '') +
       (extras ? '<p class="dialog-copy">官方改装细节图</p><div class="gallery-strip">' + extras + '</div>' : '') +
       (row.ref.gamePhotoLink ? '<p class="dialog-copy">' + link(row.ref.gamePhotoLink, "查看游戏车型参考图（站外）", "link-btn") + '</p>' : '') +
-      (row.url ? metricCards(row, Object.keys(stats).filter(key => !Object.hasOwn(labFields, key) && !Object.hasOwn(priceFields, key))) + cargoDispute + scanCorroboration +
-        '<p class="dialog-copy">刚度是游戏内 Strength 评分。载物空间是游戏资料标注的储物格，不等于车库能否停放；「—」表示未核实。' +
-        (row.top_speed_mph != null ? ' 实测速度是来源测到的最高值，不代表车辆速度上限。' : '') +
+      (row.url ? metricCards(row, Object.keys(stats).filter(key => !Object.hasOwn(labFields, key) && !Object.hasOwn(priceFields, key))) +
+        conflictHtml + cargoDispute + scanCorroboration +
+        '<p class="dialog-copy">刚度是游戏内 Strength 评分。载物空间是游戏资料标注的储物格；「—」表示未核实。' +
+        (row.top_speed_mph != null ? ' 实测速度仅记录来源测到的最高值，目前全库仅覆盖 54 款载具（含船机）。' : '') +
         (row.unshownRatingsSource ? ' 此车型的游戏图鉴未展示评分条，不参与这些评分的排序。' +
           link(row.unshownRatingsSource, 'GamesDB 车型记录') : '') + '</p>' +
         '<p class="detail-sources">' + link(row.url, "Data: GTA Town") + link(row.evidence.op, "OP.GG 游戏评分") +
@@ -785,11 +1127,10 @@ function vehicleDetails(id) {
         (scan?.seats != null ? link(scan.source, "扫描卡座位数") :
           row.seats === row.supp.gtadbSeats ? link(row.supp.gtadbSource, "GTADB 座位数") : "") +
         link(guide?.source, "Leonida Cars 补充规格") + '</p>' + labs : "") +
-      '<details class="field-set"><summary>查看登记费与出售价值</summary>' +
-      (personalPrice ? '<p class="dialog-copy">我的记录 · 登记费：' + money(row.local.register) +
-        '；出售价值：' + money(row.local.sale) + '</p>' : '') +
-      priceReference(row, personalPrice) +
-      '</details>' +
+      (!fogged ? '<details class="field-set"><summary>查看登记费与出售价值（故事模式参考）</summary>' +
+        (personalPrice ? '<p class="dialog-copy">我的记录 · 登记费：' + money(row.local.register) +
+          '；出售价值：' + money(row.local.sale) + '</p>' : '') +
+        priceReference(row, personalPrice) + '</details>' : '') +
       (prototype ? '<details class="field-set"><summary>查看现实原型照片</summary><figure class="vehicle-gallery">' +
         '<img class="vehicle-photo" src="' + prototype.full + '" alt="' + escapeHtml(prototype.caption) + '">' +
         '<figcaption>' + photoCredit(prototype) + '</figcaption></figure></details>' : '') +
@@ -797,7 +1138,9 @@ function vehicleDetails(id) {
       '<div class="dialog-actions">' +
       '<button class="btn primary" data-action="' + (row.local ? 'garage-edit' : 'garage-add') +
       '" data-id="' + id + '">' + icon(row.local ? 'edit' : 'plus') + (row.local ? '编辑车库记录' : '加入我的车库') + '</button>' +
-      compareButton(row) + '<button class="btn" data-action="edit-reference" data-id="' + id + '">记录游戏名 / 截图</button></div>', true);
+      '<button class="btn" data-action="scan-toggle" data-id="' + id + '">' + icon("scan") + (scanned ? '已扫 WAiNK' : '记为已扫 WAiNK') + '</button>' +
+      '<button class="btn" data-action="wish-toggle" data-id="' + id + '">' + icon("star") + (wished ? '移出心愿单' : '加入心愿单') + '</button>' +
+      compareButton(row) + '<button class="btn" data-action="edit-reference" data-id="' + id + '">补录名称 / 截图</button></div>', true);
 }
 
 function metricCards(row, keys) {
@@ -854,7 +1197,7 @@ function showVehiclePhoto(id, requestedFrame = 0, fromComparison = false) {
     '<button class="picture-choice" data-action="vehicle-photo" data-id="' + id + '" data-frame="' + i + '" aria-pressed="' + (i === index) +
     '" aria-label="第 ' + (i + 1) + ' 张游戏图片"' + fromCompare + '>' + gameImage(shot.thumb, "", true) + '</button>').join('') + '</div>' : '';
   const fullSizeLabel = photo.cropped ? '打开全尺寸裁图' : photo.original ? '打开全尺寸游戏图' : '打开全尺寸原图';
-  openDialog(row.name + ' · 游戏图片', '<figure class="vehicle-gallery enlarged"><div class="original-game-image">' +
+  openDialog((row.supp.gameZh || row.name) + ' · 游戏图片', '<figure class="vehicle-gallery enlarged"><div class="original-game-image">' +
     gameImage(photo.full, row.name + ' 的游戏图片') + '</div><figcaption>' + gameImageCredit(row, photo) +
     '<p class="photo-credit" data-image-size' + (photo.cropped ?
       ' data-cropped="' + (photo.kind === 'Official Rockstar Crop' ? 'official' : 'gameplay') + '"' : '') +
@@ -868,13 +1211,39 @@ function showVehiclePhoto(id, requestedFrame = 0, fromComparison = false) {
     offsiteHdLink(row) + link(row.ref.gamePhotoLink, "查看游戏车型参考图（站外）") + '</div>', true);
 }
 
+// 融合升级版车型对比：支持每行最优值高亮（遵循 lowerFirst）+「仅看差异」开关
 function compareDetails() {
   const rows = [...comparison].map(recordFor).filter(Boolean);
   if (rows.length < 2) {
     if (dialog.open) dialog.close();
     return;
   }
-  openDialog("车型对比", '<p class="dialog-copy">评分满分 10；「—」表示未核实，「未展示」表示游戏图鉴未展示评分条。实测速度是来源测到的最高值，不代表速度上限；换算指标不是实测。</p>' +
+
+  const bodyRows = coreComparison.map(key => {
+    const texts = rows.map(row => statText(row, key));
+    const numericVals = rows.map(row => (!isFogged(row) && typeof row[key] === "number") ? row[key] : null);
+    const validNums = numericVals.filter(v => v != null);
+    const distinctNums = new Set(validNums);
+    const hasBest = !neutralCompareFields.has(key) && validNums.length >= 2 && distinctNums.size > 1;
+    const bestNum = hasBest ? (lowerFirst.has(key) ? Math.min(...validNums) : Math.max(...validNums)) : null;
+    const allSame = new Set(texts).size <= 1;
+
+    return '<tr class="' + (compareDiffOnly && allSame ? 'same-row-hidden' : '') + '" data-same="' + allSame + '"><th scope="row">' +
+      (Object.hasOwn(priceFields, key) ? stats[key][1] + '（故事模式）' : stats[key][0]) + '</th>' +
+      rows.map((row, idx) => {
+        const isBest = bestNum != null && numericVals[idx] === bestNum;
+        const source = metricSource(row, key);
+        return '<td class="' + (isBest ? 'best-val' : '') + '">' + texts[idx] +
+          (source ? '<br>' + source : '') + '</td>';
+      }).join("") + '</tr>';
+  }).join("");
+
+  const protoTexts = rows.map(row => prototypeSummary(row) || '—');
+  const protoSame = new Set(protoTexts).size <= 1;
+
+  openDialog("车型对比",
+    '<div class="compare-toolbar"><p class="dialog-copy">评分满分 10；绿色高亮为该项最优（用时/刹停/转弯/登记费取更低值）。</p>' +
+    '<label class="diff-toggle"><input type="checkbox" id="compare-diff-only"' + (compareDiffOnly ? ' checked' : '') + '>仅看差异</label></div>' +
     '<div class="compare-scroll"><table class="compare-table"><thead><tr><th scope="col">指标</th>' +
     rows.map(row => {
       const [zh, label] = chineseName(row);
@@ -887,14 +1256,10 @@ function compareDetails() {
         escapeHtml(row.name) + (zh ? '<span class="model-alias" title="' + label + '">' + escapeHtml(zh) + '</span>' : '');
       return '<th scope="col">' + picture + title + '</th>';
     }).join("") +
-    '</tr></thead><tbody>' + coreComparison.map(key => '<tr><th scope="row">' +
-      (Object.hasOwn(priceFields, key) ? stats[key][1] + '（故事模式）' : stats[key][0]) + '</th>' +
-      rows.map(row => {
-        const source = metricSource(row, key);
-        return '<td>' + statText(row, key) + (source ? '<br>' + source : '') + '</td>';
-      }).join("") + '</tr>').join("") +
-    '<tr><th scope="row">现实原型</th>' + rows.map(row => '<td>' + escapeHtml(prototypeSummary(row) || '—') + '<br>' +
-      link(prototypeSource(row), row.prototype || row.supp.prototypeZh ? '原型考据来源' : '外观对照来源') + '</td>').join('') +
+    '</tr></thead><tbody>' + bodyRows +
+    '<tr class="' + (compareDiffOnly && protoSame ? 'same-row-hidden' : '') + '" data-same="' + protoSame + '"><th scope="row">现实原型</th>' +
+    rows.map((row, i) => '<td>' + escapeHtml(protoTexts[i]) + '<br>' +
+      link(prototypeSource(row), row.prototype || row.prototypeZh ? '原型考据来源' : '外观对照来源') + '</td>').join('') +
     '</tr></tbody></table></div><div class="dialog-actions end"><button class="btn" data-action="compare-clear">清空对比</button><button class="btn primary" data-action="close">完成</button></div>', true);
 }
 
@@ -905,50 +1270,65 @@ function dataSources() {
   const fullHdGalleries = hdPhotos.filter(photos => photos.some(isFullHdPhoto));
   const baseFullHdCount = fullHdGalleries.filter(photos => photos.some(isBaseFullHdPhoto)).length;
   const counts = [
-    ["基础载具", rows.length], ["站内车型游戏图", galleries.filter(photos => photos.length).length],
-    ["首选缩略图和大图均由本站提供", galleries.filter(([photo]) =>
-      photo?.full.startsWith("assets/") && photo.thumb.startsWith("assets/")).length],
-    ["有整车高清游戏图（含改装示例）", fullHdGalleries.length],
-    ["有基础款整车高清图", baseFullHdCount],
-    ["仅有改装示例的整车高清图", fullHdGalleries.length - baseFullHdCount],
-    ["仅有高清局部图", hdPhotos.filter(photos => photos.every(isDetailPhoto)).length],
-    ["官方改装细节图", rows.filter(row => row.supp.officialCloseups?.length).length],
-    ["有站外高清游戏图链接", rows.filter(row => row.ref.offsiteHd).length],
-    ["有具体原型参考", rows.filter(row => row.prototype || row.supp.prototypeZh).length],
-    ["仅有同类造型参照", rows.filter(row => !row.prototype && !row.supp.prototypeZh && row.supp.styleReference).length],
-    ["仅有游戏菜单／模型展示图", galleries.filter((photos, index) =>
-      !photos.length && rows[index].supp.menuPhotoPreview).length],
-    ["有载物格数据（含社区参考）", rows.filter(row => row.cargo != null).length],
+    ["基础载具", rows.length],
+    ["站内本地游戏图", galleries.filter(([photo]) => photo?.full.startsWith("assets/") && photo.thumb.startsWith("assets/")).length],
+    ["基础款整车高清图", baseFullHdCount],
+    ["游戏内简中官译", rows.filter(row => row.supp.gameZh).length],
+    ["中文现实原型覆盖", rows.filter(row => row.prototypeZh).length],
+    ["有载物格数据", rows.filter(row => row.cargo != null).length],
     ["有刚度／强度评分", rows.filter(row => row.strength != null).length],
-    ["游戏图鉴未展示评分条", rows.filter(row => row.unshownRatingsSource).length],
-    ["有游戏内简中名", rows.filter(row => row.supp.gameZh).length],
     ["有换算极速", rows.filter(row => row.estimatedKmh != null).length],
+    ["游戏未展示评分条", rows.filter(row => row.unshownRatingsSource).length],
   ];
   openDialog("数据覆盖与来源", '<div class="metrics">' + counts.map(([name, value]) =>
     '<div class="metric"><span>' + name + '</span><strong>' + value + '</strong></div>').join("") + '</div>' +
-    '<p class="dialog-copy">没有游戏照片时，菜单图和游戏模型图仅作辨认参考。站内高清车型图至少 1280 × 720；改装版本、局部裁图均单独标明。统计不含菜单图、现实原型图、单列的官方改装细节图或站外链接。游戏内简中名按 Xbox 1.0.2.1 英文与简中车型文本键核对。</p>' +
+    '<p class="dialog-copy">融合版以夜航车库 277 款核验基础载具为底座，补全 117 款缺失并清洗 51 款脏中文现实原型（277/277 洁净覆盖），纳入 3 处跨源争议字段退排机制与 2 张实机正面封面，隔离单点售价与区间上限排序，并支持 4 车高亮对比、迷雾防透题排序及兼容多版备份。</p>' +
     '<p class="detail-sources">' + link("https://www.rockstargames.com/VI/media/screenshots", "Rockstar 官方图库") +
       link("https://www.rockstargames.com/VI/media/videos", "Rockstar 官方视频库") +
-      link("https://six.mics.dev/phone-pictures", "GTA VI Explorer 游戏菜单图") +
       link("https://gta6motors.com/vehicles/", "GTA6 Motors 实机截图") +
-      link(rows.find(row => row.supp.gameZhSource)?.supp.gameZhSource, "游戏内简中车型文本出处") +
+      link(rows.find(row => row.supp.gameZhSource)?.supp.gameZhSource, "游戏内简中文本出处") +
       link("https://oplay.cc/gta6/lab", "Oplay 载具实验室") +
-      link("https://op.gg/zh-cn/gta6/vehicles", "OP.GG 车辆图库与改装菜单数据") +
-      link("https://gta.wiki/w/Category:Images_of_GTA_VI", "GTA Wiki 实机图档案") +
-      link("https://vehiculeassistant.web.app/gta6/", "Leonida Cars 规格与载物格") +
+      link("https://op.gg/zh-cn/gta6/vehicles", "OP.GG 车辆数据") +
+      link("https://gta.wiki/w/Category:Images_of_GTA_VI", "GTA Wiki 实机图") +
       link("https://www.gtabase.com/gta-6/vehicles/", "GTABase 车辆规格") +
       link("https://www.gtaboss.gg/gta-6/vehicles/cars", "GTA Boss 载物格") +
       link("https://gtatown.com/creators/data?c=datasets", "GTA Town 车型索引") + '</p>');
+}
+
+function toggleScan(id, inDialog = false) {
+  const latest = currentRecords();
+  const owned = latest.garage.some(row => row.id === id);
+  const exists = latest.scanned.includes(id);
+  if (exists && owned) {
+    flash("该车已在我的车库中，自动保持已扫 WAiNK 状态。");
+    return;
+  }
+  const scanned = exists ? latest.scanned.filter(x => x !== id) : [...latest.scanned, id];
+  if (saveRecords({...latest, scanned})) {
+    if (inDialog && dialog.open) vehicleDetails(id);
+    flash(exists ? "已取消 WAiNK 扫描标记" : "已标记为已扫 WAiNK（" + scanned.length + " / " + WAINK_TARGET + "）");
+  }
+}
+
+function toggleWishlist(id, inDialog = false) {
+  const latest = currentRecords();
+  const exists = latest.wishlist.includes(id);
+  const wishlist = exists ? latest.wishlist.filter(x => x !== id) : [id, ...latest.wishlist];
+  if (saveRecords({...latest, wishlist})) {
+    if (inDialog && dialog.open) vehicleDetails(id);
+    flash(exists ? "已移出心愿单" : "已加入心愿单");
+  }
 }
 
 function addToGarage(id) {
   const row = recordFor(id);
   const latest = currentRecords();
   if (!row || latest.garage.some(entry => entry.id === id)) return;
-  const entry = {id, name: row.name, note: "", photo: "", register: null, sale: null, updated: Date.now()};
-  if (saveRecords({...latest, garage: [entry, ...latest.garage]})) {
+  const entry = {id, name: row.name, note: "", location: "", tracker: "", photo: "", register: null, sale: null, updated: Date.now()};
+  const scanned = latest.scanned.includes(id) ? latest.scanned : [...latest.scanned, id];
+  if (saveRecords({...latest, garage: [entry, ...latest.garage], scanned})) {
     if (dialog.open) vehicleDetails(id);
-    flash("已加入我的车库");
+    flash("已加入我的车库（自动标记已扫 WAiNK）");
   }
 }
 
@@ -965,11 +1345,17 @@ function screenshotField(saved) {
 function editGarage(id) {
   const row = currentRecords().garage.find(entry => entry.id === id);
   if (!row) return;
+  const full = recordFor(id);
   openDialog("编辑车库记录", '<form id="garage-form" class="stack" data-id="' + id + '">' +
-    '<p class="dialog-copy">' + escapeHtml(row.name) + '</p>' +
+    '<p class="dialog-copy">' + escapeHtml(full?.supp?.gameZh ? full.supp.gameZh + " · " + row.name : row.name) + '</p>' +
+    '<div class="two">' +
+    field("停放车库（选填）", '<input name="location" maxlength="60" value="' + escapeHtml(row.location || "") + '" placeholder="如：港站车库 / 安全屋">') +
+    field("实测追踪器档位（选填）", '<select name="tracker">' + trackerOptions.map(opt =>
+      '<option value="' + escapeHtml(opt) + '"' + ((row.tracker || "") === opt ? ' selected' : '') + '>' + (opt || '未记录') + '</option>'
+    ).join("") + '</select>') + '</div>' +
     field("驾驶备注", '<textarea name="note" maxlength="800" placeholder="例如：过弯顺手，日常开很舒服" data-autofocus>' + escapeHtml(row.note) + '</textarea>') +
     '<details class="field-set"' + (row.register != null || row.sale != null ? ' open' : '') +
-    '><summary>记录价格（选填）</summary><div class="two">' +
+    '><summary>记录实测价格（选填）</summary><div class="two">' +
     field("登记费 GTA$", '<input name="register" type="number" step="1" min="0" max="999999999" inputmode="numeric" value="' + (row.register ?? "") + '">') +
     field("出售价值 GTA$", '<input name="sale" type="number" step="1" min="0" max="999999999" inputmode="numeric" value="' + (row.sale ?? "") + '">') + '</div></details>' +
     screenshotField(row.photo) +
@@ -979,11 +1365,12 @@ function editGarage(id) {
 }
 
 function editTip(id = "") {
-  const tip = records.tips.find(row => row.id === id) ?? {title: "", answer: "", tag: "", platform: "通用", url: ""};
+  const tip = records.tips.find(row => row.id === id) ?? {title: "", answer: "", masked: "", tag: "", platform: "通用", url: ""};
+  const combinedText = [tip.answer, tip.masked].filter(Boolean).join("\n");
   openDialog(id ? "编辑技巧卡" : "记下问题或技巧", '<form id="tip-form" class="stack" data-id="' + id + '">' +
-    field("问题或标题", '<input name="title" maxlength="120" required data-autofocus value="' + escapeHtml(tip.title) + '" placeholder="例如：在哪里调驾驶镜头？">') +
-    field("答案（稍后再填也可以）", '<textarea name="answer" maxlength="2500" placeholder="只记与你的问题有关的几句话">' + escapeHtml(tip.answer) + '</textarea>') +
-    '<div class="two">' + field("标签（选填）", '<input name="tag" maxlength="22" value="' + escapeHtml(tip.tag) + '" placeholder="例如：驾驶">') +
+    field("问题或标题", '<input name="title" maxlength="120" required data-autofocus value="' + escapeHtml(tip.title) + '" placeholder="例如：怎么加快消星？">') +
+    field("内容（自动检测并折叠坐标 / 刷钱 Bug / 剧透句）", '<textarea name="answer" maxlength="2500" placeholder="可直接粘贴小红书或社区零散攻略，含坐标/固定刷车点/密码/结局的句子会自动转入折叠保护区">' + escapeHtml(combinedText) + '</textarea>') +
+    '<div class="two">' + field("标签（选填）", '<input name="tag" maxlength="22" value="' + escapeHtml(tip.tag) + '" placeholder="例如：驾驶 / 追踪器">') +
     field("平台", '<select name="platform">' + platforms.map(name => '<option' + (tip.platform === name ? ' selected' : '') +
       '>' + name + '</option>').join("") + '</select>') + '</div>' +
     field("出处链接（选填）", '<input name="url" type="url" inputmode="url" maxlength="2000" placeholder="https://…" value="' + escapeHtml(tip.url) + '">', "只保存地址，不抓取原帖或生成预览。") +
@@ -1025,7 +1412,7 @@ async function optionalPhoto(form, file) {
 function editReference(id) {
   const row = recordFor(id);
   if (!row) return;
-  openDialog("记录游戏名和截图", '<form id="reference-form" class="stack" data-id="' + id + '">' +
+  openDialog("补录名称和截图", '<form id="reference-form" class="stack" data-id="' + id + '">' +
     '<p class="dialog-copy">' + escapeHtml(row.name) + '。补录只存在当前浏览器，不会将车辆加入你的车库。</p>' +
     field("你看到的游戏内中文名", '<input name="zh" maxlength="100" data-autofocus value="' + escapeHtml(row.personal?.zh) +
       '" placeholder="按游戏界面的文字填写">') +
@@ -1061,7 +1448,15 @@ async function saveGarageForm(form) {
     formError(form, "这条车库记录已经被移除。");
     return;
   }
-  const next = {...old, photo: photo ?? (values.has("clearPhoto") ? "" : old.photo), note: cleanText(values.get("note"), 800), updated: Date.now()};
+  const tracker = values.get("tracker");
+  const next = {
+    ...old,
+    photo: photo ?? (values.has("clearPhoto") ? "" : old.photo),
+    location: cleanText(values.get("location"), 60),
+    tracker: trackerOptions.includes(tracker) ? tracker : "",
+    note: cleanText(values.get("note"), 800),
+    updated: Date.now(),
+  };
   for (const key of ["register", "sale"]) next[key] = values.get(key) === "" ? null : Number(values.get(key));
   if (saveRecords({...latest, garage: latest.garage.map(row => row.id === id ? next : row)})) {
     dialog.close();
@@ -1083,8 +1478,12 @@ function saveTipForm(form) {
   }
   const id = form.dataset.id || (typeof crypto.randomUUID === "function" ? crypto.randomUUID() :
     "tip-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
-  const tip = {id, title, url, answer: cleanText(values.get("answer"), 2500), tag: cleanText(values.get("tag"), 22),
-    platform: values.get("platform"), updated: Date.now()};
+  const {cleanText: cleanBody, maskedText} = splitSpoilerSentences(values.get("answer"));
+  const tip = {
+    id, title, url, answer: cleanBody, masked: maskedText,
+    tag: cleanText(values.get("tag"), 22),
+    platform: values.get("platform"), updated: Date.now()
+  };
   const latest = currentRecords();
   if (form.dataset.id && !latest.tips.some(row => row.id === id)) {
     formError(form, "这张卡片已经被删除。");
@@ -1093,17 +1492,17 @@ function saveTipForm(form) {
   if (saveRecords({...latest, tips: [tip, ...latest.tips.filter(row => row.id !== id)]})) {
     $("tip-search").value = "";
     tipFilter = "mine";
-    openTips.add(id);
+    openTips.add("mine:" + id);
     renderTips();
     dialog.close();
-    flash("技巧卡已保存");
+    flash(maskedText ? "技巧卡已保存，疑似坐标/剧透段落已自动折叠。" : "技巧卡已保存");
   } else formError(form, "没有保存成功。请检查浏览器存储权限或空间。");
 }
 
 function backupDialog() {
   openDialog("备份与恢复",
-    '<p class="dialog-copy">备份包含车库、补录的车辆资料、技巧卡和截图原文件，不包含图鉴数据库。有原图时导出 .ngbackup，没有原图时导出 JSON。</p>' +
-    '<p class="dialog-copy">导入时与当前记录合并。同一条记录取更新时间较新的一份，不清空现有内容。</p>' +
+    '<p class="dialog-copy">备份包含我的车库、WAiNK 扫描记录、心愿单、补录资料、技巧卡和截图原文件，不包含图鉴数据库。兼容旧版夜航车库备份。</p>' +
+    '<p class="dialog-copy">导入时与当前记录增量合并，同一条记录取更新时间较新的一份，不清空现有内容。</p>' +
     '<div class="dialog-actions"><button class="btn primary" data-action="export">' + icon("backup") +
     '导出备份</button><button class="btn" data-action="import-pick">选择备份文件</button>' +
     '<input id="backup-input" type="file" accept=".ngbackup,.json,application/json" hidden></div>' +
@@ -1171,11 +1570,15 @@ async function importBackup(file) {
     }
     const latest = currentRecords();
     const merged = {
-      version: 1, garage: mergeRecords(latest.garage, imported.garage), tips: mergeRecords(latest.tips, imported.tips),
+      version: 1,
+      garage: mergeRecords(latest.garage, imported.garage),
+      tips: mergeRecords(latest.tips, imported.tips),
       references: mergeRecords(latest.references, imported.references),
+      scanned: [...new Set([...latest.scanned, ...imported.scanned])],
+      wishlist: [...new Set([...latest.wishlist, ...imported.wishlist])],
     };
     feedback.textContent = saveRecords(merged) ?
-      "已合并。现在共有 " + merged.garage.length + " 辆车、" + merged.tips.length + " 张个人技巧卡。" :
+      "已合并：车库 " + merged.garage.length + " 辆、已扫 WAiNK " + merged.scanned.length + " 辆、个人技巧卡 " + merged.tips.length + " 张。" :
       "没有导入成功，原有记录未被替换。";
   } catch {
     feedback.textContent = "无法读取完整备份。请选择夜航车库导出的 .ngbackup 或 JSON；现有记录未改动。";
@@ -1188,7 +1591,7 @@ async function importBackup(file) {
 function confirmDelete(kind, id) {
   const isGarage = kind === "garage";
   openDialog(isGarage ? "移出车库？" : "删除技巧卡？",
-    '<p class="dialog-copy">' + (isGarage ? "这辆车的个人备注、截图和价格记录会一并移除。车型仍可在图鉴中查找。" : "这张个人技巧卡将从当前浏览器移除。") +
+    '<p class="dialog-copy">' + (isGarage ? "这辆车的个人备注、停放车库、追踪器实测、截图和价格记录会一并移除（WAiNK 已扫记录会保留）。" : "这张个人技巧卡将从当前浏览器移除。") +
     '</p><div class="dialog-actions end"><button class="btn" data-action="' + (isGarage ? "garage-edit" : "tip-edit") +
     '" data-id="' + id + '">取消</button><button class="btn danger" data-action="delete-record" data-id="' + id +
     '" data-kind="' + kind + '">' + (isGarage ? "移出车库" : "删除卡片") + '</button></div>');
@@ -1208,7 +1611,7 @@ function deleteRecord(kind, id) {
 function toggleComparison(id, inDialog) {
   if (comparison.has(id)) comparison.delete(id);
   else {
-    if (comparison.size === 3) { flash("一次最多比较 3 辆车，请先取消一辆。"); return; }
+    if (comparison.size === 4) { flash("一次最多比较 4 辆车，请先取消一辆。"); return; }
     if (recordFor(id)) comparison.add(id);
   }
   if (inDialog) vehicleDetails(id);
@@ -1217,8 +1620,8 @@ function toggleComparison(id, inDialog) {
 }
 
 function sortCatalog(order, toggle = false) {
-  if (order !== "name" && !Object.hasOwn(stats, order)) return;
-  ascending = toggle ? !ascending : order === "name" || lowerFirst.has(order);
+  if (!["nameZh", "nameEn"].includes(order) && !Object.hasOwn(stats, order)) return;
+  ascending = toggle ? !ascending : ["nameZh", "nameEn"].includes(order) || lowerFirst.has(order);
   $("vehicle-sort").value = order;
   pageLimit = batchSize;
   fullCatalog = true;
@@ -1231,7 +1634,14 @@ const actions = {
   "tip-edit": id => editTip(id),
   "tip-filter": id => { tipFilter = id; renderTips(); },
   "vehicle-filter": id => { vehicleCategory = id; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
-  "vehicle-layout": id => { catalogueLayout = id; renderVehicles(); },
+  "garage-tab": id => { garageTab = id; pageLimit = batchSize; renderVehicles(); },
+  "vehicle-layout": id => { catalogueLayout = id; savePrefs(); renderVehicles(); },
+  "fog-toggle": () => {
+    fogMode = !fogMode;
+    savePrefs();
+    renderVehicles();
+    flash(fogMode ? "已开启迷雾识货：未扫 WAiNK 车辆隐藏精确参数，且不透题排序。" : "已关闭迷雾识货：恢复展示全部核验数据。");
+  },
   "catalog-all": () => { fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   more: () => { pageLimit += batchSize; renderVehicles(); },
   vehicle: id => vehicleDetails(id),
@@ -1244,6 +1654,8 @@ const actions = {
     if (restoreFocus) document.querySelector('.' + group + ' [data-id="' + id + '"]')?.focus({preventScroll: true});
   },
   "sort-direction": () => sortCatalog($("vehicle-sort").value, true),
+  "scan-toggle": (id, button) => toggleScan(id, dialog.contains(button)),
+  "wish-toggle": (id, button) => toggleWishlist(id, dialog.contains(button)),
   "garage-add": id => addToGarage(id),
   "garage-edit": id => editGarage(id),
   "garage-remove-confirm": id => confirmDelete("garage", id),
@@ -1284,6 +1696,11 @@ document.addEventListener("change", event => {
   if (event.target.id === "backup-input") {
     importBackup(event.target.files[0]);
     event.target.value = "";
+  } else if (event.target.id === "compare-diff-only") {
+    compareDiffOnly = event.target.checked;
+    dialog.querySelectorAll('.compare-table tr[data-same="true"]').forEach(tr => {
+      tr.classList.toggle("same-row-hidden", compareDiffOnly);
+    });
   }
 });
 
@@ -1297,6 +1714,7 @@ $("tip-list").addEventListener("toggle", event => {
 $("vehicle-search").addEventListener("input", () => { pageLimit = batchSize; renderVehicles(); });
 $("vehicle-sort").addEventListener("change", event => sortCatalog(event.target.value));
 $("game-photo-filter").addEventListener("change", () => { pageLimit = batchSize; renderVehicles(); });
+$("scan-filter").addEventListener("change", () => { pageLimit = batchSize; renderVehicles(); });
 $("tip-search").addEventListener("input", renderTips);
 
 function showImageStatus(event) {
@@ -1337,9 +1755,11 @@ window.addEventListener("storage", event => {
     refreshPersonalPreviews();
   }
 });
+
 const hero = document.querySelector(".hero-art");
 hero.addEventListener("error", () => hero.parentElement.classList.add("hero-img-missing"));
 if (hero.complete && !hero.naturalWidth) hero.parentElement.classList.add("hero-img-missing");
+
 useCatalog();
 useView(hashView());
 refreshPersonalPreviews();
