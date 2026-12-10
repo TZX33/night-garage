@@ -96,7 +96,9 @@ p { margin: 0; }
 .search input, .select select { width: 100%; min-width: 0; min-height: 42px; border: 0; color: var(--text); background: transparent; outline: none; font-size: .9375rem; }
 .search input::placeholder { color: #a1b4a7; opacity: 1; }
 .select { position: relative; padding: 0; }
-.select select { -webkit-appearance: none; appearance: none; padding: 0 34px 0 12px; cursor: pointer; font-size: .875rem; }
+.select select { -webkit-appearance: none; -moz-appearance: none; appearance: none; background-image: none; padding: 0 34px 0 12px; cursor: pointer; font-size: .875rem; }
+.select select::-ms-expand { display: none; }
+.select select::picker-icon { display: none; }
 .select [data-icon] { position: absolute; right: 11px; pointer-events: none; }
 .filters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-block: 11px 12px; }
 .vehicle-view-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 11px; }

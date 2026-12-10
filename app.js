@@ -19,18 +19,26 @@ const batchSize = 24;
 const WAINK_TARGET = 200;
 
 const classes = {
+  "Supercars": ["超跑", "super-sport"], "Sports Cars": ["跑车", "super-sport"],
+  "Muscle Cars": ["肌肉车", "muscle"],
   "Sedans": ["轿车", "street"], "Coupes": ["双门车", "street"],
-  "Muscle Cars": ["肌肉车", "sport"], "Sports Cars": ["跑车", "sport"], "Supercars": ["超跑", "sport"],
-  "SUVs": ["SUV", "utility"], "Off-Road Vehicles": ["越野车", "utility"],
-  "Pickups": ["皮卡", "utility"], "Vans": ["厢式车", "utility"], "Trucks": ["卡车", "utility"],
-  "Industrial Vehicles": ["工程车", "utility"], "Transport Vehicles": ["运输车辆", "utility"],
-  "Utility Vehicles": ["多用途车", "utility"], "Bikes": ["两轮车", "bike"],
-  "Emergency Vehicles": ["应急勤务", "emergency"], "Military Vehicles": ["军用载具", "military"],
-  "Watercraft": ["船艇", "water"], "Aircraft": ["飞行载具", "air"],
+  "SUVs": ["SUV", "suv-offroad"], "Off-Road Vehicles": ["越野车", "suv-offroad"], "Pickups": ["皮卡", "suv-offroad"],
+  "Bikes": ["摩托 / 单车", "bike"],
+  "Vans": ["厢式车", "commercial"], "Trucks": ["卡车", "commercial"],
+  "Utility Vehicles": ["多用途车", "commercial"], "Industrial Vehicles": ["工程车", "commercial"], "Transport Vehicles": ["运输车辆", "commercial"],
+  "Emergency Vehicles": ["应急勤务", "tactical"], "Military Vehicles": ["军用载具", "tactical"],
+  "Watercraft": ["船艇", "water-air"], "Aircraft": ["飞行载具", "water-air"],
 };
 const categories = {
-  all: "全部", street: "轿车 / 双门", sport: "跑车 / 肌肉车", utility: "SUV / 越野",
-  bike: "两轮车", water: "船艇", air: "飞行载具", emergency: "应急勤务", military: "军用载具"
+  all: "全部",
+  "super-sport": "超跑 / 跑车",
+  muscle: "肌肉车",
+  street: "轿车 / 双门",
+  "suv-offroad": "SUV / 越野 / 皮卡",
+  bike: "摩托 / 单车",
+  commercial: "货车 / 特种",
+  tactical: "警用 / 军用",
+  "water-air": "船艇 / 飞机",
 };
 const preview = ["albany-primo", "bravado-buffalo-07", "karin-futo-85", "bravado-bison", "benefactor-xls", "bravado-youga-74", "maibatsu-sanchez", "vapid-stanier-55"];
 const priceSamples = {
@@ -59,14 +67,14 @@ const neutralCompareFields = new Set(["weightKg", "gears"]);
 const stats = {
   speed: ["速度评分", "速度"],
   acceleration: ["加速评分", "加速"],
-  handling: ["操控评分", "操控"],
+  handling: ["公路操控评分", "公路操控"],
+  offroad: ["越野操控评分", "越野操控"],
   strength: ["刚度 / 强度评分", "刚度"],
   cargo: ["载物空间", "载物"],
   estimatedKmh: labFields.estimatedKmh,
   saleValue: priceFields.saleValue,
   registerFee: priceFields.registerFee,
-  offroad: ["越野评分", "越野"],
-  roadScore: ["公路综合评分", "公路"],
+  roadScore: ["公路综合评分", "公路综合"],
   offroadScore: ["越野综合评分", "越野综合"],
   zeroToSixty: labFields.zeroToSixty,
   quarterMile: labFields.quarterMile,
@@ -80,11 +88,12 @@ const stats = {
   top_speed_mph: ["实测速度（仅54车·含船机）", "实测速度"],
 };
 const tableFields = ["speed", "acceleration", "handling", "strength", "cargo"];
+const quickSortFields = ["speed", "acceleration", "handling", "offroad", "strength", "cargo", "saleValue", "registerFee"];
 const sortGroups = [
   ["名称", [["nameZh", "车型名称（中文）"], ["nameEn", "英文原名（A–Z）"]]],
-  ["游戏评分", ["speed", "acceleration", "handling", "strength", "offroad", "roadScore", "offroadScore"]],
-  ["性能换算与实测", ["estimatedKmh", "zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "corneringG", "top_speed_mph"]],
-  ["规格与价格", ["cargo", "saleValue", "registerFee", "seats", "weightKg", "fuelLiters", "gears"]],
+  ["游戏原生评分", ["speed", "acceleration", "handling", "offroad", "strength", "roadScore", "offroadScore"]],
+  ["实用规格与价格", ["cargo", "saleValue", "registerFee", "seats", "weightKg", "fuelLiters", "gears"]],
+  ["实验室换算与实测", ["estimatedKmh", "zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "corneringG", "top_speed_mph"]],
 ];
 const coreComparison = [
   "speed", "acceleration", "handling", "strength", "cargo",
@@ -945,7 +954,7 @@ function renderVehicles() {
   summary.classList.toggle("show-quick-sort", catalogueLayout === "gallery");
   summary.innerHTML = '<strong>' + heading + '</strong><span>' + caption + '</span>' +
     '<div class="quick-sort" role="group" aria-label="按指标快捷排序">' +
-    [...tableFields, "estimatedKmh", "saleValue"].map(key => statHeader(key, stats[key][1], order)).join("") + '</div>';
+    quickSortFields.map(key => statHeader(key, stats[key][1], order)).join("") + '</div>';
 
   const isFiltered = Boolean(query || vehicleCategory !== "all" || photoFilter !== "all" || scanFilter !== "all");
   const empty = !catalog && !isGarage ?

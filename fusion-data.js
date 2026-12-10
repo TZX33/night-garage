@@ -197,7 +197,7 @@ window.GARAGE_FUSION_PATCH = {
     },
     "sirius-transgressor-67": {
       offroad: {
-        note: "越野评分跨源分歧：GTA Town 记为 3.1，GTABase 记为 4.3；实机确认前标「待核」且不参与越野排序。",
+        note: "越野操控评分跨源分歧：GTA Town 记为 3.1，GTABase 记为 4.3；实机确认前标「待核」且不参与越野操控排序。",
         url: "https://www.gtabase.com/vehicles/gta-6/sirius",
         label: "GTABase · 4.3 参考"
       }
