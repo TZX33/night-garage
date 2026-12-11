@@ -276,11 +276,16 @@ function normalizeWeaponAttachments(input) {
   return clean;
 }
 
-function normalizeRecords(input) {
-  if (!input || input.version !== 1 || !Array.isArray(input.garage)) return null;
-  if (input.tips != null && !Array.isArray(input.tips)) return null;
-  if (input.references != null && !Array.isArray(input.references)) return null;
-  if (input.armory != null && !Array.isArray(input.armory)) return null;
+function normalizeRecords(input, recover = false) {
+  const collections = ["garage", "tips", "references", "wishlist", "armory", "weaponWishlist"];
+  if (!input || input.version !== 1 || !collections.some(key => Array.isArray(input[key]))) return null;
+  const unreadable = Array.isArray(input.unreadable) ? [...input.unreadable] : [];
+  for (const key of collections) {
+    if (Array.isArray(input[key]) || (key !== "garage" && input[key] == null)) continue;
+    if (!recover) return null;
+    unreadable.push({collection: key, data: input[key] ?? null});
+  }
+  const items = key => Array.isArray(input[key]) ? input[key] : [];
   const garage = new Map();
   const tips = new Map();
   const references = new Map();
@@ -288,8 +293,12 @@ function normalizeRecords(input) {
   const armory = new Map();
   const weaponWishlist = new Set();
 
-  for (const row of input.garage) {
-    if (!row || !validId(row.id) || !cleanText(row.name, 140)) return null;
+  for (const row of items("garage")) {
+    if (!row || !validId(row.id) || !cleanText(row.name, 140)) {
+      if (!recover) return null;
+      unreadable.push({collection: "garage", data: row});
+      continue;
+    }
     garage.set(row.id, {
       id: row.id, name: cleanText(row.name, 140), note: cleanText(row.note, 800), photo: cleanPhoto(row.photo),
       location: cleanText(row.location, 60),
@@ -298,8 +307,12 @@ function normalizeRecords(input) {
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  for (const row of input.tips ?? []) {
-    if (!row || !validId(row.id) || !cleanText(row.title, 120)) return null;
+  for (const row of items("tips")) {
+    if (!row || !validId(row.id) || !cleanText(row.title, 120)) {
+      if (!recover) return null;
+      unreadable.push({collection: "tips", data: row});
+      continue;
+    }
     tips.set(row.id, {
       id: row.id, title: cleanText(row.title, 120),
       answer: cleanText(row.answer, 2500),
@@ -309,18 +322,27 @@ function normalizeRecords(input) {
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  for (const row of input.references ?? []) {
-    if (!row || !validId(row.id)) return null;
+  for (const row of items("references")) {
+    if (!row || !validId(row.id)) {
+      if (!recover) return null;
+      unreadable.push({collection: "references", data: row});
+      continue;
+    }
     references.set(row.id, {
       id: row.id, zh: cleanText(row.zh, 100), photo: cleanPhoto(row.photo),
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  for (const id of input.wishlist ?? []) {
+  for (const id of items("wishlist")) {
     if (validId(id)) wishlist.add(id);
+    else if (recover) unreadable.push({collection: "wishlist", data: id});
   }
-  for (const row of input.armory ?? []) {
-    if (!row || !validId(row.id) || !cleanText(row.name, 140)) return null;
+  for (const row of items("armory")) {
+    if (!row || !validId(row.id) || !cleanText(row.name, 140)) {
+      if (!recover) return null;
+      unreadable.push({collection: "armory", data: row});
+      continue;
+    }
     armory.set(row.id, {
       id: row.id,
       name: cleanText(row.name, 140),
@@ -332,8 +354,9 @@ function normalizeRecords(input) {
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  for (const id of input.weaponWishlist ?? []) {
+  for (const id of items("weaponWishlist")) {
     if (validId(id)) weaponWishlist.add(id);
+    else if (recover) unreadable.push({collection: "weaponWishlist", data: id});
   }
   return {
     version: 1,
@@ -343,6 +366,7 @@ function normalizeRecords(input) {
     wishlist: [...wishlist],
     armory: [...armory.values()],
     weaponWishlist: [...weaponWishlist],
+    unreadable,
   };
 }
 
@@ -398,8 +422,9 @@ function updateCatalogMeasurements(base, snapshot) {
   return {...snapshot, entries, matched, skipped};
 }
 
-const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: [], armory: [], weaponWishlist: []};
-let records = normalizeRecords(readStorage(recordsKey)) ?? emptyRecords;
+const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: [], armory: [], weaponWishlist: [], unreadable: []};
+let recordStoreUnreadable = false;
+let records = readRecordsForUse() ?? emptyRecords;
 const savedPrefs = readStorage(prefsKey) ?? {};
 const bundledCatalog = normalizeCatalog(window.GARAGE_CATALOG);
 const cachedCatalog = normalizeCatalog(readStorage(catalogKey));
@@ -444,17 +469,33 @@ function flash(text) {
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3700);
 }
 
+function readRecordsForUse() {
+  let result = null;
+  try {
+    const raw = localStorage.getItem(recordsKey);
+    result = raw == null ? emptyRecords : normalizeRecords(JSON.parse(raw), true);
+  } catch {
+    // An unavailable or damaged store is not the same thing as an empty one.
+  }
+  recordStoreUnreadable = result == null;
+  return result;
+}
+
 function currentRecords() {
-  return normalizeRecords(readStorage(recordsKey)) ?? records;
+  return readRecordsForUse() ?? records;
 }
 
 function isWishlisted(id) {
   return records.wishlist.includes(id);
 }
 
-function originalPhotoIds(persistedRecords) {
-  return new Set([...persistedRecords.garage, ...persistedRecords.references, ...(persistedRecords.armory ?? [])]
-    .map(row => row.photo).filter(localPhotos.isId));
+function recordsWithPhotos(snapshot) {
+  const unreadableRows = snapshot.unreadable.map(entry => entry?.data);
+  return [...snapshot.garage, ...snapshot.references, ...snapshot.armory, ...unreadableRows];
+}
+
+function originalPhotoIds(snapshot) {
+  return new Set(recordsWithPhotos(snapshot).map(row => row?.photo).filter(localPhotos.isId));
 }
 
 function discardUnreferencedPhotos(ids) {
@@ -491,6 +532,14 @@ function updateBackupReminder() {
   const titleEl = $("storage-title");
   const descEl = $("storage-desc");
   if (!banner || !titleEl || !descEl) return;
+  if (recordStoreUnreadable || records.unreadable.length) {
+    banner.classList.add("needs-backup");
+    titleEl.textContent = recordStoreUnreadable ? "暂时无法读取本机存档" : "部分旧记录需要恢复";
+    descEl.textContent = recordStoreUnreadable ?
+      "原存档未被覆盖。请勿清除网站数据，再检查浏览器存储或恢复原有记录。" :
+      "可读取的记录照常显示和保存；异常条目也会保留，并随备份一起导出。";
+    return;
+  }
   const total = (records.garage?.length ?? 0) + (records.wishlist?.length ?? 0) +
     (records.armory?.length ?? 0) + (records.weaponWishlist?.length ?? 0);
   const meta = readBackupMeta();
@@ -500,10 +549,10 @@ function updateBackupReminder() {
     titleEl.textContent = meta.exportedAt
       ? "上次备份后又有 " + meta.editsSinceExport + " 次新改动，建议顺手备份"
       : "你已保存 " + total + " 条个人记录，尚未导出过备份";
-    descEl.textContent = "记录只存在当前浏览器，清理缓存或换设备前点右侧导出 .ngbackup 文件，1 秒无损恢复。";
+    descEl.textContent = "记录已自动保存，不用每次退出前导出。换浏览器、设备或网址，以及清除网站数据前，可导出备份。";
   } else {
-    titleEl.textContent = "你的记录只保存在这个浏览器";
-    descEl.textContent = "包含我的车库、我的枪械库、心愿单、配件清单与截图原图，换设备前可导出备份。";
+    titleEl.textContent = "你的记录会自动保存在当前浏览器";
+    descEl.textContent = "关闭页面不用备份。换浏览器、设备或网址，以及清除网站数据前，可导出备份。";
   }
 }
 
@@ -513,7 +562,13 @@ function markBackupSynced() {
 }
 
 function saveRecords(next, fromImport = false) {
-  const previous = originalPhotoIds(currentRecords());
+  const stored = readRecordsForUse();
+  if (!stored) {
+    updateBackupReminder();
+    flash("本机存档无法读取，已阻止覆盖原数据。");
+    return false;
+  }
+  const previous = originalPhotoIds(stored);
   if (!writeStorage(recordsKey, next)) {
     flash("没有保存成功。请检查浏览器存储权限或空间。");
     return false;
@@ -1740,6 +1795,7 @@ function saveTipForm(form) {
 
 function backupDialog() {
   openDialog("备份与恢复",
+    '<p class="dialog-copy"><strong>日常记录自动保存。</strong>备份用于换浏览器、换网址、换设备或清除网站数据前迁移，不用每次退出前导出。</p>' +
     '<p class="dialog-copy">备份包含我的车库、我的枪械库（含配件清单）、心愿单、补录资料和截图原文件，不包含图鉴数据库。兼容旧版夜航车库备份并保留旧版个人笔记数据。</p>' +
     '<p class="dialog-copy">导入时与当前记录增量合并，同一条记录取更新时间较新的一份，不清空现有内容。</p>' +
     '<div class="dialog-actions"><button class="btn primary" data-action="export">' + icon("backup") +
@@ -1750,7 +1806,12 @@ function backupDialog() {
 
 async function exportBackup(button) {
   const feedback = $("backup-feedback");
-  const snapshot = {...currentRecords(), exportedAt: new Date().toISOString()};
+  const stored = readRecordsForUse();
+  if (!stored) {
+    feedback.textContent = "无法读取完整的本机存档，未导出空备份。原始数据未改动。";
+    return;
+  }
+  const snapshot = {...stored, exportedAt: new Date().toISOString()};
   const originals = originalPhotoIds(snapshot);
   button.disabled = true;
   feedback.textContent = "正在生成备份…";
@@ -1805,10 +1866,14 @@ async function importBackup(file) {
       staged.set(id, await localPhotos.storePhoto(unpacked.photos.get(id)));
     }
     if (!feedback.isConnected) return;
-    for (const row of [...imported.garage, ...imported.references, ...(imported.armory ?? [])]) {
-      if (staged.has(row.photo)) row.photo = staged.get(row.photo);
+    for (const row of recordsWithPhotos(imported)) {
+      if (staged.has(row?.photo)) row.photo = staged.get(row.photo);
     }
     const latest = currentRecords();
+    const unreadable = new Map();
+    for (const row of [...latest.unreadable, ...imported.unreadable]) {
+      unreadable.set(JSON.stringify(row), row);
+    }
     const merged = {
       version: 1,
       garage: mergeRecords(latest.garage, imported.garage),
@@ -1817,6 +1882,7 @@ async function importBackup(file) {
       wishlist: [...new Set([...latest.wishlist, ...imported.wishlist])],
       armory: mergeRecords(latest.armory ?? [], imported.armory ?? []),
       weaponWishlist: [...new Set([...(latest.weaponWishlist ?? []), ...(imported.weaponWishlist ?? [])])],
+      unreadable: [...unreadable.values()],
     };
     feedback.textContent = saveRecords(merged, true) ?
       "已合并：车库 " + merged.garage.length + " 辆、车心愿单 " + merged.wishlist.length + " 辆、枪械库 " + merged.armory.length + " 把、枪心愿单 " + merged.weaponWishlist.length + " 把。" :
@@ -1985,8 +2051,8 @@ function hashView() {
 window.addEventListener("popstate", () => useView(hashView()));
 window.addEventListener("hashchange", () => useView(hashView()));
 window.addEventListener("storage", event => {
-  if (event.key === recordsKey) {
-    records = normalizeRecords(readStorage(recordsKey)) ?? emptyRecords;
+  if (event.key === recordsKey || event.key === null) {
+    records = readRecordsForUse() ?? records;
     for (const id of comparison) if (!recordFor(id)) comparison.delete(id);
     renderVehicles();
     window.NG_WEAPONS_UI?.render();
