@@ -209,6 +209,8 @@ const glyph = {
   check: '<path d="m4 12 5 5L20 6"/>',
   edit: '<path d="m4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4"/>',
   star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
+  weapon: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1.4"/>',
+  armory: '<path d="M12 3 4 6.5V12c0 5 3.4 8.4 8 9.8 4.6-1.4 8-4.8 8-9.8V6.5z"/><path d="m9 12 2 2 4-4"/>',
 };
 const iconsByType = {truck: "truck", motorcycle: "bike", bicycle: "bike", boat: "water", plane: "air", helicopter: "air"};
 const $ = id => document.getElementById(id);
@@ -259,13 +261,32 @@ function validId(value) {
   return typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,120}$/i.test(value);
 }
 
+const armoryStorageOptions = ["", "随身主力", "后备箱", "武器柜"];
+
+function normalizeWeaponAttachments(input) {
+  const clean = {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) return clean;
+  for (const [key, val] of Object.entries(input)) {
+    const k = cleanText(key, 32);
+    if (!k || !val || typeof val !== "object") continue;
+    const on = Boolean(val.on);
+    const note = cleanText(val.note, 80);
+    if (on || note) clean[k] = {on, note};
+  }
+  return clean;
+}
+
 function normalizeRecords(input) {
-  if (!input || input.version !== 1 || !Array.isArray(input.garage) || !Array.isArray(input.tips)) return null;
+  if (!input || input.version !== 1 || !Array.isArray(input.garage)) return null;
+  if (input.tips != null && !Array.isArray(input.tips)) return null;
   if (input.references != null && !Array.isArray(input.references)) return null;
+  if (input.armory != null && !Array.isArray(input.armory)) return null;
   const garage = new Map();
   const tips = new Map();
   const references = new Map();
   const wishlist = new Set();
+  const armory = new Map();
+  const weaponWishlist = new Set();
 
   for (const row of input.garage) {
     if (!row || !validId(row.id) || !cleanText(row.name, 140)) return null;
@@ -277,7 +298,7 @@ function normalizeRecords(input) {
       updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
     });
   }
-  for (const row of input.tips) {
+  for (const row of input.tips ?? []) {
     if (!row || !validId(row.id) || !cleanText(row.title, 120)) return null;
     tips.set(row.id, {
       id: row.id, title: cleanText(row.title, 120),
@@ -298,12 +319,30 @@ function normalizeRecords(input) {
   for (const id of input.wishlist ?? []) {
     if (validId(id)) wishlist.add(id);
   }
+  for (const row of input.armory ?? []) {
+    if (!row || !validId(row.id) || !cleanText(row.name, 140)) return null;
+    armory.set(row.id, {
+      id: row.id,
+      name: cleanText(row.name, 140),
+      storage: armoryStorageOptions.includes(row.storage) ? row.storage : "",
+      pricePaid: number(row.pricePaid, 999_999_999),
+      attachments: normalizeWeaponAttachments(row.attachments),
+      note: cleanText(row.note, 800),
+      photo: cleanPhoto(row.photo),
+      updated: number(row.updated, Number.MAX_SAFE_INTEGER) ?? 0,
+    });
+  }
+  for (const id of input.weaponWishlist ?? []) {
+    if (validId(id)) weaponWishlist.add(id);
+  }
   return {
     version: 1,
     garage: [...garage.values()],
     tips: [...tips.values()],
     references: [...references.values()],
     wishlist: [...wishlist],
+    armory: [...armory.values()],
+    weaponWishlist: [...weaponWishlist],
   };
 }
 
@@ -359,7 +398,7 @@ function updateCatalogMeasurements(base, snapshot) {
   return {...snapshot, entries, matched, skipped};
 }
 
-const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: []};
+const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: [], armory: [], weaponWishlist: []};
 let records = normalizeRecords(readStorage(recordsKey)) ?? emptyRecords;
 const savedPrefs = readStorage(prefsKey) ?? {};
 const bundledCatalog = normalizeCatalog(window.GARAGE_CATALOG);
@@ -413,7 +452,7 @@ function isWishlisted(id) {
 }
 
 function originalPhotoIds(persistedRecords) {
-  return new Set([...persistedRecords.garage, ...persistedRecords.references]
+  return new Set([...persistedRecords.garage, ...persistedRecords.references, ...(persistedRecords.armory ?? [])]
     .map(row => row.photo).filter(localPhotos.isId));
 }
 
@@ -428,7 +467,10 @@ function refreshPersonalPreviews() {
   const ids = originalPhotoIds(records);
   if (!ids.size) return;
   localPhotos.restorePreviews(ids).then(changed => {
-    if (changed) renderVehicles();
+    if (changed) {
+      renderVehicles();
+      window.NG_WEAPONS_UI?.render();
+    }
   }).catch(() => {});
 }
 
@@ -440,7 +482,7 @@ function saveRecords(next) {
   }
   records = next;
   renderVehicles();
-  renderTips();
+  window.NG_WEAPONS_UI?.render();
   discardUnreferencedPhotos(previous);
   return true;
 }
@@ -453,8 +495,14 @@ function useCatalog() {
     standoutVehicles.set(raw.slug, {...raw, isStandout: true});
   }
   vehicles = new Map([...baseVehicles, ...standoutVehicles]);
-  const updated = standoutBundle.updated > (catalog?.updated ?? "") ? standoutBundle.updated : catalog?.updated;
-  $("catalog-status").textContent = updated ? "图鉴数据日期 " + updated + "（" + vehicles.size + " 款）" : "车辆图鉴待同步";
+  const wBundle = window.NIGHT_GARAGE_WEAPONS;
+  const wCount = wBundle?.entries?.length ?? 0;
+  const wUpdated = wBundle?.updated ?? "";
+  let updated = standoutBundle.updated > (catalog?.updated ?? "") ? standoutBundle.updated : catalog?.updated;
+  if (wUpdated > (updated ?? "")) updated = wUpdated;
+  $("catalog-status").textContent = updated ?
+    "图鉴数据日期 " + updated + "（" + vehicles.size + " 款载具" + (wCount ? " · " + wCount + " 件枪械" : "") + "）" :
+    "图鉴待同步";
 }
 
 async function refreshCatalog(userInitiated = false) {
@@ -496,15 +544,15 @@ function updateHeroForView() {
   const hero = $("hero");
   const art = $("hero-art");
   const title = $("hero-title");
-  if (view === "tips") {
-    hero.classList.add("hero-tutorials");
-    if (art.getAttribute("src") !== "assets/hero-tutorials.jpg") {
+  if (view === "weapons" || view === "armory") {
+    hero.classList.add("hero-armory");
+    if (art.getAttribute("src") !== "assets/hero-armory.jpg") {
       hero.classList.remove("hero-img-missing");
-      art.setAttribute("src", "assets/hero-tutorials.jpg");
+      art.setAttribute("src", "assets/hero-armory.jpg");
     }
-    title.textContent = "摸透按键，不看剧透。";
+    title.textContent = "挑一把顺手的，其余交给夜晚";
   } else {
-    hero.classList.remove("hero-tutorials");
+    hero.classList.remove("hero-armory");
     if (art.getAttribute("src") !== "assets/night-garage.jpg") {
       hero.classList.remove("hero-img-missing");
       art.setAttribute("src", "assets/night-garage.jpg");
@@ -516,7 +564,8 @@ function updateHeroForView() {
 function useView(next, scroll = false) {
   const changed = next !== view;
   view = next;
-  if (changed) {
+  const isWeaponView = view === "weapons" || view === "armory";
+  if (changed && !isWeaponView) {
     vehicleCategory = "all";
     variantFilter = "all";
     pageLimit = batchSize;
@@ -532,15 +581,18 @@ function useView(next, scroll = false) {
     else link.removeAttribute("aria-current");
   });
   updateHeroForView();
-  $("vehicles-panel").hidden = view === "tips";
-  $("tips-panel").hidden = view !== "tips";
-  $("vehicle-title").textContent = view === "garage" ? "我的车库" : "车辆图鉴";
-  $("vehicle-subtitle").textContent = view === "garage" ?
-    "管理已入库座驾与心愿单，记录停放车库、追踪器实测与驾驶感受。" :
-    `共 ${vehicles.size} 款（${baseVehicles.size} 基础款 + ${standoutVehicles.size} Standout 特别版），不展示刷新地点或解锁路线。`;
-  $("vehicle-icon").innerHTML = icon(view === "garage" ? "garage" : "catalog");
-  if (view === "tips") renderTips();
-  else renderVehicles();
+  $("vehicles-panel").hidden = isWeaponView;
+  $("weapons-panel").hidden = !isWeaponView;
+  if (isWeaponView) {
+    window.NG_WEAPONS_UI?.onView(view, changed);
+  } else {
+    $("vehicle-title").textContent = view === "garage" ? "我的车库" : "车辆图鉴";
+    $("vehicle-subtitle").textContent = view === "garage" ?
+      "管理已入库座驾与心愿单，记录停放车库、追踪器实测与驾驶感受。" :
+      `共 ${vehicles.size} 款（${baseVehicles.size} 基础款 + ${standoutVehicles.size} Standout 特别版），不展示刷新地点或解锁路线。`;
+    $("vehicle-icon").innerHTML = icon(view === "garage" ? "garage" : "catalog");
+    renderVehicles();
+  }
   if (scroll) $("workspace").scrollIntoView({block: "start"});
 }
 
@@ -1363,11 +1415,13 @@ function dataSources() {
     ["特别版独立本地图", standoutRows.filter(r => Boolean(r.localImg)).length],
     ["有载物格数据", allRows.filter(r => r.cargo != null).length],
     ["有游戏 5 维评分", allRows.filter(r => r.speed != null).length],
+    ["收录枪械与近战", window.NIGHT_GARAGE_WEAPONS?.entries?.length ?? 0],
+    ["枪械官中译名覆盖", (window.NIGHT_GARAGE_WEAPONS?.entries ?? []).filter(w => w.nameZh).length],
   ];
   openDialog("数据覆盖与来源", '<div class="metrics">' + counts.map(([name, value]) =>
     '<div class="metric"><span>' + name + '</span><strong>' + value + '</strong></div>').join("") + '</div>' +
-    '<p class="dialog-copy">全库收录 277 款核验基础载具与 272 款无剧透 Standout 特别版，全部 549 款均逐条匹配 Xbox 1.0.2.1 游戏内简中文本键；跨源分歧字段标「待核」且退排；暂缺独立图的特别版诚实标明并借用基础款外形参考。</p>' +
-    '<p class="detail-sources">' + link("https://gtatown.com/creators/data?c=datasets", "GTA Town 车型与特别版索引") +
+    '<p class="dialog-copy">载具库收录 277 款核验基础载具与 272 款无剧透 Standout 特别版；枪械库收录 211 件武器（常规基础枪、独特变体、近战与投掷物，默认隐藏 18 把剧情剧透枪）。两者均已匹配 Xbox 1.0.2.1 游戏内官方简中词库，且所有关键图源已本地离线打包。</p>' +
+    '<p class="detail-sources">' + link("https://gtatown.com/creators/data?c=datasets", "GTA Town 载具与枪械数据集") +
       link("https://www.gtabase.com/gta-6/vehicles/", "GTABase 规格、价格与特别版图") +
       link("https://github.com/psviethoa/gta6-text-lang/tree/932ac7cd076d67017eab4272c4fa7429243da638#contents", "Xbox 1.0.2.1 游戏内简中文本") +
       link("https://oplay.cc/gta6/lab", "Oplay 载具实验室") +
@@ -1566,7 +1620,7 @@ function saveTipForm(form) {
 
 function backupDialog() {
   openDialog("备份与恢复",
-    '<p class="dialog-copy">备份包含我的车库、心愿单、补录资料、个人笔记和截图原文件，不包含图鉴数据库。兼容旧版夜航车库备份。</p>' +
+    '<p class="dialog-copy">备份包含我的车库、我的枪械库（含配件清单）、心愿单、补录资料和截图原文件，不包含图鉴数据库。兼容旧版夜航车库备份并保留旧版个人笔记数据。</p>' +
     '<p class="dialog-copy">导入时与当前记录增量合并，同一条记录取更新时间较新的一份，不清空现有内容。</p>' +
     '<div class="dialog-actions"><button class="btn primary" data-action="export">' + icon("backup") +
     '导出备份</button><button class="btn" data-action="import-pick">选择备份文件</button>' +
@@ -1622,15 +1676,15 @@ async function importBackup(file) {
       if (!unpacked.photos.has(id)) throw new Error("The backup is missing an original");
     }
     const existing = currentRecords();
-    for (const key of ["garage", "references"]) {
-      const existingDates = new Map(existing[key].map(row => [row.id, row.updated]));
-      imported[key] = imported[key].filter(row => row.updated > (existingDates.get(row.id) ?? -1));
+    for (const key of ["garage", "references", "armory"]) {
+      const existingDates = new Map((existing[key] ?? []).map(row => [row.id, row.updated]));
+      imported[key] = (imported[key] ?? []).filter(row => row.updated > (existingDates.get(row.id) ?? -1));
     }
     for (const id of originalPhotoIds(imported)) {
       staged.set(id, await localPhotos.storePhoto(unpacked.photos.get(id)));
     }
     if (!feedback.isConnected) return;
-    for (const row of [...imported.garage, ...imported.references]) {
+    for (const row of [...imported.garage, ...imported.references, ...(imported.armory ?? [])]) {
       if (staged.has(row.photo)) row.photo = staged.get(row.photo);
     }
     const latest = currentRecords();
@@ -1640,9 +1694,11 @@ async function importBackup(file) {
       tips: mergeRecords(latest.tips, imported.tips),
       references: mergeRecords(latest.references, imported.references),
       wishlist: [...new Set([...latest.wishlist, ...imported.wishlist])],
+      armory: mergeRecords(latest.armory ?? [], imported.armory ?? []),
+      weaponWishlist: [...new Set([...(latest.weaponWishlist ?? []), ...(imported.weaponWishlist ?? [])])],
     };
     feedback.textContent = saveRecords(merged) ?
-      "已合并：车库 " + merged.garage.length + " 辆、心愿单 " + merged.wishlist.length + " 辆、个人笔记 " + merged.tips.length + " 条。" :
+      "已合并：车库 " + merged.garage.length + " 辆、车心愿单 " + merged.wishlist.length + " 辆、枪械库 " + merged.armory.length + " 把、枪心愿单 " + merged.weaponWishlist.length + " 把。" :
       "没有导入成功，原有记录未被替换。";
   } catch {
     feedback.textContent = "无法读取完整备份。请选择夜航车库导出的 .ngbackup 或 JSON；现有记录未改动。";
@@ -1738,15 +1794,23 @@ document.addEventListener("click", event => {
     return;
   }
   const button = event.target.closest("[data-action]");
-  if (!button || !Object.hasOwn(actions, button.dataset.action)) return;
-  actions[button.dataset.action](button.dataset.id, button);
+  if (!button) return;
+  if (Object.hasOwn(actions, button.dataset.action)) {
+    actions[button.dataset.action](button.dataset.id, button);
+  } else if (window.NG_WEAPONS_UI?.handleAction(button.dataset.action, button.dataset.id, button)) {
+    return;
+  }
 });
 
 document.addEventListener("submit", event => {
-  if (!["tip-form", "garage-form", "reference-form"].includes(event.target.id)) return;
+  if (event.target.id === "armory-form") {
+    event.preventDefault();
+    window.NG_WEAPONS_UI?.saveArmoryForm(event.target);
+    return;
+  }
+  if (!["garage-form", "reference-form"].includes(event.target.id)) return;
   event.preventDefault();
-  if (event.target.id === "tip-form") saveTipForm(event.target);
-  else if (event.target.id === "garage-form") saveGarageForm(event.target);
+  if (event.target.id === "garage-form") saveGarageForm(event.target);
   else saveReferenceForm(event.target);
 });
 
@@ -1759,21 +1823,15 @@ document.addEventListener("change", event => {
     dialog.querySelectorAll('.compare-table tr[data-same="true"]').forEach(tr => {
       tr.classList.toggle("same-row-hidden", compareDiffOnly);
     });
+  } else if (event.target.classList.contains("att-check-input")) {
+    event.target.closest(".att-item")?.classList.toggle("checked", event.target.checked);
   }
 });
-
-$("tip-list").addEventListener("toggle", event => {
-  const card = event.target;
-  if (!card.dataset.key) return;
-  if (card.open) openTips.add(card.dataset.key);
-  else openTips.delete(card.dataset.key);
-}, true);
 
 $("vehicle-search").addEventListener("input", () => { pageLimit = batchSize; renderVehicles(); });
 $("vehicle-sort").addEventListener("change", event => sortCatalog(event.target.value));
 $("game-photo-filter").addEventListener("change", () => { pageLimit = batchSize; renderVehicles(); });
 $("collection-filter").addEventListener("change", () => { pageLimit = batchSize; renderVehicles(); });
-$("tip-search").addEventListener("input", renderTips);
 
 function showImageStatus(event) {
   const picture = event.target;
@@ -1799,7 +1857,7 @@ document.addEventListener("error", showImageStatus, true);
 
 function hashView() {
   const name = location.hash.slice(1);
-  return name === "garage" || name === "tips" ? name : "catalog";
+  return ["garage", "weapons", "armory"].includes(name) ? name : "catalog";
 }
 
 window.addEventListener("popstate", () => useView(hashView()));
@@ -1809,10 +1867,39 @@ window.addEventListener("storage", event => {
     records = normalizeRecords(readStorage(recordsKey)) ?? emptyRecords;
     for (const id of comparison) if (!recordFor(id)) comparison.delete(id);
     renderVehicles();
-    renderTips();
+    window.NG_WEAPONS_UI?.render();
     refreshPersonalPreviews();
   }
 });
+
+window.NG_BRIDGE = {
+  $,
+  icon,
+  escapeHtml,
+  cleanText,
+  number,
+  money,
+  link,
+  chip,
+  field,
+  screenshotField,
+  formError,
+  optionalPhoto,
+  discardUnreferencedPhotos,
+  openDialog,
+  flash,
+  dialog,
+  localPhotos,
+  armoryStorageOptions,
+  getRecords: () => records,
+  currentRecords,
+  saveRecords,
+  getView: () => view,
+  getLayout: () => catalogueLayout,
+  setLayout: next => { catalogueLayout = next; savePrefs(); },
+  getCompareDiffOnly: () => compareDiffOnly,
+  syncView: () => useView(hashView()),
+};
 
 const hero = $("hero-art");
 hero.addEventListener("error", () => hero.parentElement.classList.add("hero-img-missing"));
