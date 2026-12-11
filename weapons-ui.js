@@ -96,6 +96,7 @@
   let wCategory = "all";
   let wVariant = "all"; // all | base | unique
   let wSlot = "all";    // all | sidearm | longarm
+  let wCinemaOnly = false;
   let showSpoilers = false;
   let armoryTab = "owned"; // owned | wishlist
   let wSort = "default";
@@ -194,12 +195,34 @@
     return items.length ? "已装配件：" + items.join(" · ") : "";
   }
 
+  function weaponLoreFor(row) {
+    const lore = window.NIGHT_GARAGE_LORE;
+    if (!lore) return null;
+    const own = lore.weapons?.[row.slug] || null;
+    const inheritedEntry = !own && row.isUnique && row.baseSlug ? lore.weapons?.[row.baseSlug] || null : null;
+    const entry = own || inheritedEntry;
+    const brandNote = lore.weaponBrands?.[row.manufacturer] || "";
+    if (!entry && !brandNote) return null;
+    return {
+      brand: row.manufacturerZh || row.manufacturer || "",
+      brandNote,
+      naming: entry?.naming || "",
+      icon: entry?.icon || "",
+      movies: entry?.movies || [],
+      movieNote: entry?.movieNote || "",
+      inherited: Boolean(inheritedEntry),
+      directCinema: Boolean(!row.isUnique && own?.movies?.length),
+    };
+  }
+
   function weaponRowMarkup(row) {
     const activeKey = quickKeys.includes(wSort) ? wSort : null;
+    const loreInfo = weaponLoreFor(row);
     const pills = ['<span class="pill-tag">' + escapeHtml(row.classZh) + '</span>'];
     if (row.spoiler) pills.push('<span class="pill-tag crimson">剧情枪</span>');
     else if (row.edition === "ultimate") pills.push('<span class="pill-tag gold">终极版</span>');
     else if (row.isUnique) pills.push('<span class="pill-tag gold">独特变体</span>');
+    if (loreInfo?.directCinema) pills.push('<span class="pill-tag cinema">影视同款</span>');
     if (row.slot === "sidearm" || row.slot === "longarm") {
       pills.push('<span class="pill-tag">' + slotLabels[row.slot] + '</span>');
     }
@@ -302,7 +325,7 @@
     renderArmoryTabs(isArmory);
 
     const queryRaw = $("weapon-search").value.trim();
-    let expandedQuery = queryRaw;
+    let expandedQuery = B.expandCultureQuery ? B.expandCultureQuery(queryRaw) : queryRaw;
     for (const [zhAlias, enTerm] of searchAliases) {
       if (queryRaw.includes(zhAlias)) expandedQuery += " " + enTerm;
     }
@@ -326,6 +349,8 @@
       if (wVariant === "base" && row.isUnique) return false;
       if (wVariant === "unique" && !row.isUnique) return false;
       if (wSlot !== "all" && row.slot !== wSlot) return false;
+      const lore = weaponLoreFor(row);
+      if (wCinemaOnly && !lore?.directCinema) return false;
       if (!isArmory) {
         if (colFilter === "wish" && !isWeaponWishlisted(row.slug)) return false;
         if (colFilter === "owned" && !row.local) return false;
@@ -335,6 +360,8 @@
           row.nameZh, row.name, row.manufacturer, row.manufacturerZh,
           row.classZh, row.class, row.realLife, row.realLifeZh,
           row.caliber, row.fireMode, row.baseName,
+          ...(lore?.movies ?? []), lore?.movieNote, lore?.brandNote, lore?.naming,
+          lore?.directCinema ? "影视同款 电影" : "",
           row.local?.storage, row.local?.note, formatAttSummary(row.local),
         ].join(" "));
         if (!words.every(w => hay.includes(w))) return false;
@@ -350,9 +377,10 @@
       return chip(label + (cnt ? " " + cnt : ""), "weapon-filter", key, wCategory === key);
     }).join("");
 
-    // Render view toggles + variant + slot + spoiler switch
+    // Render view toggles + variant + slot + cinema + spoiler switch
     const baseCnt = afterSpoiler.filter(r => !r.isUnique).length;
     const uniqCnt = afterSpoiler.filter(r => r.isUnique).length;
+    const wCinemaTotal = afterSpoiler.filter(r => weaponLoreFor(r)?.directCinema).length;
     $("weapon-view-toggles").innerHTML =
       chip("卡片图鉴", "weapon-layout", "gallery", layout === "gallery") +
       chip("参数表格", "weapon-layout", "table", layout === "table") +
@@ -364,6 +392,10 @@
       chip("不限槽位", "weapon-slot", "all", wSlot === "all") +
       chip("副武器", "weapon-slot", "sidearm", wSlot === "sidearm") +
       chip("长枪", "weapon-slot", "longarm", wSlot === "longarm") +
+      (!isArmory && wCinemaTotal
+        ? '<span class="view-divider" aria-hidden="true"></span>' +
+          chip("影视同款 " + wCinemaTotal, "weapon-cinema-toggle", "toggle", wCinemaOnly, "cinema")
+        : '') +
       (!isArmory
         ? '<span class="view-divider" aria-hidden="true"></span>' +
           '<button class="chip spoiler-chip" data-action="weapon-spoiler-toggle" aria-pressed="' + showSpoilers + '">' +
@@ -512,6 +544,7 @@
       stage +
       '<dl class="vehicle-facts">' + facts.map(([dt, dd]) => '<dt>' + dt + '</dt><dd>' + dd + '</dd>').join("") + '</dl>' +
       '<div class="metrics">' + metricCards + '</div>' +
+      (B.renderLoreCard ? B.renderLoreCard(weaponLoreFor(row)) : '') +
       attSection + personalHtml + rawUnlock + actionBar);
   }
 
@@ -743,6 +776,7 @@
     "weapon-filter": id => { wCategory = id; wPageLimit = wBatch; renderWeapons(); },
     "weapon-variant": id => { wVariant = id; wPageLimit = wBatch; renderWeapons(); },
     "weapon-slot": id => { wSlot = id; wPageLimit = wBatch; renderWeapons(); },
+    "weapon-cinema-toggle": () => { wCinemaOnly = !wCinemaOnly; wPageLimit = wBatch; renderWeapons(); },
     "weapon-spoiler-toggle": () => { showSpoilers = !showSpoilers; wPageLimit = wBatch; renderWeapons(); },
     "weapon-layout": id => { B.setLayout(id); renderWeapons(); },
     "armory-tab": id => { armoryTab = id; wPageLimit = wBatch; renderWeapons(); },
@@ -770,6 +804,7 @@
         wCategory = "all";
         wVariant = "all";
         wSlot = "all";
+        wCinemaOnly = false;
         wPageLimit = wBatch;
         $("weapon-search").value = "";
         $("weapon-collection-filter").value = "all";

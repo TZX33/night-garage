@@ -411,6 +411,7 @@ let vehicles = new Map();
 
 let vehicleCategory = "all";
 let variantFilter = "all"; // all | base | standout
+let cinemaOnly = false;
 let garageTab = "owned"; // owned | wishlist
 let tipFilter = "all"; // all | official | mech | mine
 let fullCatalog = false;
@@ -568,6 +569,7 @@ function useView(next, scroll = false) {
   if (changed && !isWeaponView) {
     vehicleCategory = "all";
     variantFilter = "all";
+    cinemaOnly = false;
     pageLimit = batchSize;
     fullCatalog = false;
     $("vehicle-search").value = "";
@@ -910,6 +912,69 @@ function photoBadge(photo) {
   return isHdPhoto(photo) ? "高清游戏图" : "游戏图";
 }
 
+const cultureQueryAliases = [
+  ["极速追杀", "疾速追杀"], ["约翰威克", "疾速追杀"], ["john wick", "疾速追杀"],
+  ["速激", "速度与激情"], ["老白", "绝命毒师"], ["毒师", "绝命毒师"],
+  ["蝙蝠侠", "黑暗骑士"], ["兰博", "第一滴血"], ["头文字d", "头文字D"],
+  ["黑客", "黑客帝国"], ["终结者", "终结者"], ["邦德", "007"],
+  ["迈阿密", "迈阿密风云"], ["高司令", "亡命驾驶"],
+];
+
+function expandCultureQuery(raw) {
+  let out = String(raw || "");
+  const low = out.toLowerCase();
+  for (const [alias, target] of cultureQueryAliases) {
+    if (low.includes(alias)) out += " " + target;
+  }
+  return out;
+}
+
+function vehicleLoreFor(row) {
+  const lore = window.NIGHT_GARAGE_LORE;
+  if (!lore) return null;
+  const own = lore.vehicles?.[row.slug] || null;
+  const inheritedEntry = !own && row.isStandout && row.baseSlug ? lore.vehicles?.[row.baseSlug] || null : null;
+  const entry = own || inheritedEntry;
+  const brandNote = lore.vehicleBrands?.[row.manufacturer] || "";
+  if (!entry && !brandNote) return null;
+  return {
+    brand: row.manufacturer || "",
+    brandNote,
+    naming: entry?.naming || "",
+    icon: entry?.icon || "",
+    movies: entry?.movies || [],
+    movieNote: entry?.movieNote || "",
+    inherited: Boolean(inheritedEntry),
+    directCinema: Boolean(!row.isStandout && own?.movies?.length),
+  };
+}
+
+function renderLoreCard(data) {
+  if (!data) return "";
+  const rows = [];
+  const brandParts = [];
+  if (data.brandNote) brandParts.push((data.brand ? data.brand + "：" : "") + data.brandNote);
+  if (data.naming) brandParts.push(data.naming);
+  if (brandParts.length) {
+    rows.push('<div class="lore-row"><span class="lore-label">厂牌与命名梗</span><p class="lore-text">' +
+      escapeHtml(brandParts.join(" ")) + '</p></div>');
+  }
+  if (data.icon) {
+    rows.push('<div class="lore-row"><span class="lore-label">现实原型地位</span><p class="lore-text">' +
+      escapeHtml(data.icon) + '</p></div>');
+  }
+  if (data.movies?.length || data.movieNote) {
+    const pills = data.movies?.length ? '<div class="movie-pills">' +
+      data.movies.map(m => '<span class="movie-pill">《' + escapeHtml(m) + '》</span>').join("") + '</div>' : '';
+    rows.push('<div class="lore-row"><span class="lore-label">影视与流行文化</span>' + pills +
+      (data.movieNote ? '<p class="lore-text">' + escapeHtml(data.movieNote) + '</p>' : '') + '</div>');
+  }
+  if (!rows.length) return "";
+  return '<section class="lore-card" aria-label="夜航文化志"><div class="lore-head"><strong>夜航文化志</strong>' +
+    (data.inherited ? '<span class="lore-sub">同型原型典故（源自基础款）</span>' : '<span class="lore-sub">现实考据 · 无游戏剧透</span>') +
+    '</div><div class="lore-list">' + rows.join("") + '</div></section>';
+}
+
 function renderVehicle(vehicle, order, photoFilter) {
   const givenClass = classes[vehicle.class]?.[0] || "个人记录";
   const photos = gamePhotos(vehicle);
@@ -935,7 +1000,9 @@ function renderVehicle(vehicle, order, photoFilter) {
 
   const note = view === "garage" && vehicle.local?.note ? '<p class="row-note">' + escapeHtml(vehicle.local.note) + '</p>' : "";
   const extraTags = [];
+  const loreInfo = vehicleLoreFor(vehicle);
   if (vehicle.isStandout) extraTags.push('<span class="pill-tag gold">' + escapeHtml(vehicle.standoutSetZh || "特别版") + '</span>');
+  if (loreInfo?.directCinema) extraTags.push('<span class="pill-tag cinema">影视同款</span>');
   if (vehicle.local?.location) extraTags.push('<span class="pill-tag">' + escapeHtml(vehicle.local.location) + '</span>');
   if (vehicle.local?.tracker) extraTags.push('<span class="pill-tag amber">' + escapeHtml(vehicle.local.tracker) + '</span>');
 
@@ -985,7 +1052,7 @@ function renderVehicles() {
   const photoFilter = $("game-photo-filter").value;
   const collectionFilter = $("collection-filter").value;
   const isNameOrder = order === "nameZh" || order === "nameEn";
-  const isSampler = !isGarage && !query && !fullCatalog && photoFilter === "all" && collectionFilter === "all" &&
+  const isSampler = !isGarage && !query && !fullCatalog && !cinemaOnly && photoFilter === "all" && collectionFilter === "all" &&
     variantFilter === "all" && vehicleCategory === "all" && order === "nameZh" && ascending;
 
   let all;
@@ -998,20 +1065,24 @@ function renderVehicles() {
   }
 
   const normalized = value => String(value ?? "").toLowerCase().replace(/[^a-z0-9\p{Letter}\p{Number}]+/gu, " ").trim();
-  const words = normalized(query).split(/\s+/).filter(Boolean);
+  const words = normalized(expandCultureQuery(query)).split(/\s+/).filter(Boolean);
   const options = isGarage ? all : [...vehicles.values()];
   const available = new Set(options.map(row => classes[row.class]?.[1]));
 
   $("filters").innerHTML = Object.entries(categories).filter(([id]) => id === "all" || available.has(id))
     .map(([id, text]) => chip(text, "vehicle-filter", id, id === vehicleCategory)).join("");
 
+  const cinemaTotal = [...baseVehicles.values()].filter(v => window.NIGHT_GARAGE_LORE?.vehicles?.[v.slug]?.movies?.length).length;
   $("view-toggles").innerHTML =
     chip("图鉴", "vehicle-layout", "gallery", catalogueLayout === "gallery") +
     chip("参数表", "vehicle-layout", "table", catalogueLayout === "table") +
     '<span class="view-divider" aria-hidden="true"></span>' +
     chip("全部 " + vehicles.size, "variant-filter", "all", variantFilter === "all") +
     chip("基础款 " + baseVehicles.size, "variant-filter", "base", variantFilter === "base") +
-    chip("特别版 " + standoutVehicles.size, "variant-filter", "standout", variantFilter === "standout", "amber");
+    chip("特别版 " + standoutVehicles.size, "variant-filter", "standout", variantFilter === "standout", "amber") +
+    (!isGarage && cinemaTotal ?
+      '<span class="view-divider" aria-hidden="true"></span>' +
+      chip("影视同款 " + cinemaTotal, "cinema-filter", "toggle", cinemaOnly, "cinema") : "");
 
   $("collection-filter").parentElement.hidden = isGarage;
 
@@ -1019,6 +1090,8 @@ function renderVehicles() {
     if (vehicleCategory !== "all" && classes[row.class]?.[1] !== vehicleCategory) return false;
     if (variantFilter === "base" && row.isStandout) return false;
     if (variantFilter === "standout" && !row.isStandout) return false;
+    const lore = vehicleLoreFor(row);
+    if (cinemaOnly && !lore?.directCinema) return false;
     if (!isGarage) {
       if (collectionFilter === "wish" && !isWishlisted(row.slug)) return false;
       if (collectionFilter === "owned" && !row.local) return false;
@@ -1034,6 +1107,8 @@ function renderVehicles() {
       row.standoutSet, row.standoutSetZh, row.baseName, row.isStandout ? "特别版 standout" : "基础款",
       row.manufacturer, row.prototype, row.prototypeZh, row.supp.styleReference,
       row.class, classes[row.class]?.[0],
+      ...(lore?.movies ?? []), lore?.movieNote, lore?.brandNote, lore?.naming,
+      lore?.directCinema ? "影视同款 电影" : "",
       row.local?.location, row.local?.tracker, isGarage ? row.local?.note : ""
     ].join(" "));
     return words.every(word => haystack.includes(word));
@@ -1070,7 +1145,7 @@ function renderVehicles() {
     '<div class="quick-sort" role="group" aria-label="按指标快捷排序">' +
     quickSortFields.map(key => statHeader(key, stats[key][1], order)).join("") + '</div>';
 
-  const isFiltered = Boolean(query || vehicleCategory !== "all" || variantFilter !== "all" || photoFilter !== "all" || collectionFilter !== "all");
+  const isFiltered = Boolean(query || cinemaOnly || vehicleCategory !== "all" || variantFilter !== "all" || photoFilter !== "all" || collectionFilter !== "all");
   const empty = !catalog && !isGarage ?
     '<strong>车辆图鉴需要更新</strong><span>联网同步后即可查车，个人记录不受影响。</span>' :
     !isFiltered && isGarage ?
@@ -1260,6 +1335,7 @@ function vehicleDetails(id) {
         (scan?.seats != null ? link(scan.source, "扫描卡座位数") :
           row.seats === row.supp.gtadbSeats ? link(row.supp.gtadbSource, "GTADB 座位数") : "") +
         link(guide?.source, "Leonida Cars 补充规格") + '</p>' + labs : "") +
+      renderLoreCard(vehicleLoreFor(row)) +
       '<details class="field-set"><summary>查看登记费与出售价值（故事模式参考）</summary>' +
       (personalPrice ? '<p class="dialog-copy">我的记录 · 登记费：' + money(row.local.register) +
         '；出售价值：' + money(row.local.sale) + '</p>' : '') +
@@ -1755,6 +1831,7 @@ const actions = {
   "tip-filter": id => { tipFilter = id; renderTips(); },
   "vehicle-filter": id => { vehicleCategory = id; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   "variant-filter": id => { variantFilter = id; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
+  "cinema-filter": () => { cinemaOnly = !cinemaOnly; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   "garage-tab": id => { garageTab = id; pageLimit = batchSize; renderVehicles(); },
   "vehicle-layout": id => { catalogueLayout = id; savePrefs(); renderVehicles(); },
   "catalog-all": () => { fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
@@ -1891,6 +1968,8 @@ window.NG_BRIDGE = {
   dialog,
   localPhotos,
   armoryStorageOptions,
+  renderLoreCard,
+  expandCultureQuery,
   getRecords: () => records,
   currentRecords,
   saveRecords,

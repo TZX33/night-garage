@@ -139,6 +139,18 @@ p { margin: 0; }
 .pill-tag.amber { background: #3b2f21; color: var(--amber); }
 .pill-tag.gold { background: #3d3018; color: #f6ce84; border: 1px solid #755b2c; }
 .pill-tag.crimson { background: #3d2122; color: #f6b2a6; border: 1px solid #794343; }
+.pill-tag.cinema { background: #263138; color: #b9deef; border: 1px solid #486372; }
+.chip.cinema[aria-pressed="true"] { color: #ccebfb; background: #243640; border-color: #54798c; }
+.lore-card { margin: 14px 0 6px; padding: 13px 15px; border-radius: 10px; border: 1px solid #35493e; border-left: 3px solid var(--mint); background: linear-gradient(135deg, #141f19 0%, #111815 100%); }
+.lore-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 9px; }
+.lore-head strong { font-size: .88rem; letter-spacing: .04em; color: var(--mint); }
+.lore-sub { font-size: .74rem; color: var(--muted); }
+.lore-list { display: grid; gap: 9px; margin: 0; }
+.lore-row { display: grid; gap: 3px; }
+.lore-label { font-size: .74rem; font-weight: 650; color: var(--amber); letter-spacing: .02em; }
+.lore-text { font-size: .86rem; line-height: 1.6; color: #dce8e0; }
+.movie-pills { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 3px; }
+.movie-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 4px; background: #24353e; border: 1px solid #496676; color: #cde9f7; font-size: .74rem; font-weight: 600; }
 .model-thumb.weapon-thumb { background: radial-gradient(circle at 50% 45%, #1d2b23 0%, #0d1511 82%); padding: 8px; }
 .model-thumb.weapon-thumb img { object-fit: contain; filter: drop-shadow(0 3px 8px #00000080); }
 .weapon-detail-stage { background: radial-gradient(circle at 50% 45%, #1d2b23 0%, #0b130f 85%); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; place-items: center; margin: 12px 0; min-height: 150px; }
