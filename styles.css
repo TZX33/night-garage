@@ -203,7 +203,9 @@ p { margin: 0; }
 .spoiler-fold p { margin-top: 8px; color: #e2d1bc; white-space: pre-wrap; line-height: 1.55; }
 .tip-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 14px; margin-top: 10px; }
 
-.local-banner { margin-top: 20px; display: flex; gap: 12px; align-items: center; border: 1px solid #35483d; border-radius: 11px; background: #18251e; padding: 12px 15px; }
+.local-banner { margin-top: 20px; display: flex; gap: 12px; align-items: center; border: 1px solid #35483d; border-radius: 11px; background: #18251e; padding: 12px 15px; transition: border-color .2s ease, background .2s ease; }
+.local-banner.needs-backup { border-color: #82643a; background: #221d15; }
+.local-banner.needs-backup .local-icon, .local-banner.needs-backup strong { color: var(--amber); }
 .local-icon { color: var(--mint); font-size: 21px; }
 .local-banner strong { display: block; margin-bottom: 3px; font-size: .9rem; }
 .local-banner .btn { margin-left: auto; flex: none; }

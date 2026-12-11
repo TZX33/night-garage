@@ -475,13 +475,57 @@ function refreshPersonalPreviews() {
   }).catch(() => {});
 }
 
-function saveRecords(next) {
+const backupMetaKey = "night-garage-backup-meta-v1";
+
+function readBackupMeta() {
+  const m = readStorage(backupMetaKey);
+  if (!m || typeof m !== "object") return {exportedAt: 0, editsSinceExport: 0};
+  return {
+    exportedAt: Number(m.exportedAt) || 0,
+    editsSinceExport: Number(m.editsSinceExport) || 0,
+  };
+}
+
+function updateBackupReminder() {
+  const banner = $("storage-note");
+  const titleEl = $("storage-title");
+  const descEl = $("storage-desc");
+  if (!banner || !titleEl || !descEl) return;
+  const total = (records.garage?.length ?? 0) + (records.wishlist?.length ?? 0) +
+    (records.armory?.length ?? 0) + (records.weaponWishlist?.length ?? 0);
+  const meta = readBackupMeta();
+  const shouldRemind = (total >= 3 && !meta.exportedAt) || (total >= 3 && meta.editsSinceExport >= 5);
+  banner.classList.toggle("needs-backup", shouldRemind);
+  if (shouldRemind) {
+    titleEl.textContent = meta.exportedAt
+      ? "上次备份后又有 " + meta.editsSinceExport + " 次新改动，建议顺手备份"
+      : "你已保存 " + total + " 条个人记录，尚未导出过备份";
+    descEl.textContent = "记录只存在当前浏览器，清理缓存或换设备前点右侧导出 .ngbackup 文件，1 秒无损恢复。";
+  } else {
+    titleEl.textContent = "你的记录只保存在这个浏览器";
+    descEl.textContent = "包含我的车库、我的枪械库、心愿单、配件清单与截图原图，换设备前可导出备份。";
+  }
+}
+
+function markBackupSynced() {
+  writeStorage(backupMetaKey, {exportedAt: Date.now(), editsSinceExport: 0});
+  updateBackupReminder();
+}
+
+function saveRecords(next, fromImport = false) {
   const previous = originalPhotoIds(currentRecords());
   if (!writeStorage(recordsKey, next)) {
     flash("没有保存成功。请检查浏览器存储权限或空间。");
     return false;
   }
   records = next;
+  if (fromImport) {
+    markBackupSynced();
+  } else {
+    const meta = readBackupMeta();
+    writeStorage(backupMetaKey, {exportedAt: meta.exportedAt, editsSinceExport: meta.editsSinceExport + 1});
+    updateBackupReminder();
+  }
   renderVehicles();
   window.NG_WEAPONS_UI?.render();
   discardUnreferencedPhotos(previous);
@@ -1720,6 +1764,7 @@ async function exportBackup(button) {
     anchor.download = "夜航车库-" + new Date().toLocaleDateString("sv-SE") + (originals.size ? ".ngbackup" : ".json");
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    markBackupSynced();
     feedback.textContent = originals.size ? "备份文件已生成，包含原尺寸截图。" : "备份文件已生成。";
   } catch {
     feedback.textContent = "无法导出完整备份，截图原图可能没有载入。现有记录未改动。";
@@ -1773,7 +1818,7 @@ async function importBackup(file) {
       armory: mergeRecords(latest.armory ?? [], imported.armory ?? []),
       weaponWishlist: [...new Set([...(latest.weaponWishlist ?? []), ...(imported.weaponWishlist ?? [])])],
     };
-    feedback.textContent = saveRecords(merged) ?
+    feedback.textContent = saveRecords(merged, true) ?
       "已合并：车库 " + merged.garage.length + " 辆、车心愿单 " + merged.wishlist.length + " 辆、枪械库 " + merged.armory.length + " 把、枪心愿单 " + merged.weaponWishlist.length + " 把。" :
       "没有导入成功，原有记录未被替换。";
   } catch {
@@ -1946,6 +1991,7 @@ window.addEventListener("storage", event => {
     renderVehicles();
     window.NG_WEAPONS_UI?.render();
     refreshPersonalPreviews();
+    updateBackupReminder();
   }
 });
 
@@ -1987,5 +2033,4 @@ if (hero.complete && !hero.naturalWidth) hero.parentElement.classList.add("hero-
 useCatalog();
 useView(hashView());
 refreshPersonalPreviews();
-const checkedAt = catalog?.checkedAt || Date.parse(catalog?.updated ?? "");
-if (!catalog || Date.now() - checkedAt > 7 * day) refreshCatalog();
+updateBackupReminder();

@@ -6,24 +6,29 @@
   <meta name="theme-color" content="#111815">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="夜航车库 · GTA VI 无剧透伴玩手册：549 款载具与 211 件枪械图鉴、个人车库、个人枪械库与心愿单。">
+  <meta name="description" content="夜航车库 · GTA VI 无剧透伴玩手册：549 款载具与 211 件枪械图鉴、文化命名梗与影视同款、个人车库与枪械库。">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="夜航车库 · GTA VI 无剧透伴玩手册">
+  <meta property="og:description" content="不剧透、不破衡的 GTA VI 查车与查枪图鉴：549 款载具、211 件枪械、厂牌梗与经典影视同款、个人车库与配件清单。">
+  <meta property="og:image" content="assets/night-garage.jpg">
+  <meta name="twitter:card" content="summary_large_image">
   <title>夜航车库 · GTA VI 无剧透伴玩手册</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="apple-touch-icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=20261211-w3">
-  <script defer src="catalog.js?v=20261211-w3"></script>
-  <script defer src="standout-catalog.js?v=20261211-w3"></script>
-  <script defer src="vehicle-references.js?v=20261211-w3"></script>
-  <script defer src="game-vehicle-evidence.js?v=20261211-w3"></script>
-  <script defer src="vehicle-source-supplement.js?v=20261211-w3"></script>
-  <script defer src="fusion-data.js?v=20261211-w3"></script>
-  <script defer src="game-covers.js?v=20261211-w3"></script>
-  <script defer src="weapons-catalog.js?v=20261211-w3"></script>
-  <script defer src="culture-lore.js?v=20261211-w3"></script>
-  <script defer src="local-photos.js?v=20261211-w3"></script>
-  <script defer src="app.js?v=20261211-w3"></script>
-  <script defer src="weapons-ui.js?v=20261211-w3"></script>
+  <link rel="stylesheet" href="styles.css?v=20261211-w4">
+  <script defer src="catalog.js?v=20261211-w4"></script>
+  <script defer src="standout-catalog.js?v=20261211-w4"></script>
+  <script defer src="vehicle-references.js?v=20261211-w4"></script>
+  <script defer src="game-vehicle-evidence.js?v=20261211-w4"></script>
+  <script defer src="vehicle-source-supplement.js?v=20261211-w4"></script>
+  <script defer src="fusion-data.js?v=20261211-w4"></script>
+  <script defer src="game-covers.js?v=20261211-w4"></script>
+  <script defer src="weapons-catalog.js?v=20261211-w4"></script>
+  <script defer src="culture-lore.js?v=20261211-w4"></script>
+  <script defer src="local-photos.js?v=20261211-w4"></script>
+  <script defer src="app.js?v=20261211-w4"></script>
+  <script defer src="weapons-ui.js?v=20261211-w4"></script>
 </head>
 <body>
   <a class="skip" href="#workspace">跳到主要内容</a>
@@ -116,10 +121,10 @@
 
     <aside class="local-banner" id="storage-note">
       <span class="local-icon" data-icon="lock" aria-hidden="true"></span>
-      <div><strong>你的记录只保存在这个浏览器</strong><p>包含我的车库、我的枪械库、心愿单、配件清单与截图原图，换设备前可导出备份。</p></div>
+      <div><strong id="storage-title">你的记录只保存在这个浏览器</strong><p id="storage-desc">包含我的车库、我的枪械库、心愿单、配件清单与截图原图，换设备前可导出备份。</p></div>
       <button class="btn small" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>管理备份</button>
     </aside>
-    <footer class="site-foot"><span>夜航车库 · 非官方伴玩手册</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新基础数据</button></footer>
+    <footer class="site-foot"><span>夜航车库 · 非官方伴玩手册</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新基础数据（需外网）</button></footer>
   </main>
 
   <dialog id="dialog" aria-labelledby="dialog-title">
