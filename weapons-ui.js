@@ -136,9 +136,9 @@
     return String(val);
   }
 
-  function personalWeaponPhoto(local) {
+  function personalWeaponPhoto(local, size = "thumb") {
     if (!local?.photo) return "";
-    if (localPhotos.isId(local.photo)) return localPhotos.preview(local.photo) || "";
+    if (localPhotos.isId(local.photo)) return localPhotos.view(local.photo)?.[size] || "";
     return local.photo;
   }
 
@@ -462,7 +462,7 @@
     const wished = isWeaponWishlisted(slug);
     const owned = Boolean(row.local);
     const inCmp = wComparison.has(slug);
-    const personalSrc = personalWeaponPhoto(row.local);
+    const personalSrc = personalWeaponPhoto(row.local, "full");
     const imgSrc = personalSrc || row.image;
 
     const stage = imgSrc
