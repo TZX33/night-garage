@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {expect, test} from "@playwright/test";
@@ -9,7 +10,7 @@ const nipper = "assassin-nipper-38";
 test.use({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
 
 test.beforeEach(async ({context, page}) => {
-  await context.route("**/*", async (route) => {
+  await context.route(/^https?:\/\//, async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     const path = join(root, url.pathname === "/" ? "index.html" : url.pathname);
@@ -94,4 +95,38 @@ test("browser back clears details from the previous tab", async ({page}) => {
   await expect(page.locator('nav a[href="#catalog"]')).toHaveAttribute("aria-current", "page");
   await expect(page.locator("#dialog")).not.toBeVisible();
   await page.locator("#vehicle-search").tap();
+});
+
+test("backups still import and export when the browser refuses Blob storage", async ({page}, testInfo) => {
+  await page.addInitScript(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (value, ...args) {
+      if (this.name === "photos" && value.original instanceof Blob) {
+        throw new DOMException("Error preparing Blob/File data to be stored in object store", "UnknownError");
+      }
+      return add.call(this, value, ...args);
+    };
+  });
+  await page.reload();
+
+  const previous = join(root, "tests/fixtures/previous.ngbackup");
+  await page.locator(".top-backup").tap();
+  await page.locator("#backup-input").setInputFiles(previous);
+  await expect(page.locator("#backup-feedback")).toContainText("已合并");
+  await page.reload();
+
+  await page.locator('nav a[href="#garage"]').tap();
+  const photo = page.locator('#vehicle-list [data-action="vehicle-photo"][data-id="karin-futo-85"]');
+  await expect(photo.locator("img")).toHaveAttribute("src", /^blob:/);
+  await page.locator(".top-backup").tap();
+  const download = page.waitForEvent("download");
+  await page.locator('#dialog [data-action="export"]').tap();
+  const exported = testInfo.outputPath("exported.ngbackup");
+  await (await download).saveAs(exported);
+
+  const originalBytes = (path) => {
+    const archive = readFileSync(path);
+    return archive.subarray(12 + archive.readUInt32BE(8));
+  };
+  expect(originalBytes(exported)).toEqual(originalBytes(previous));
 });
