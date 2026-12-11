@@ -663,6 +663,7 @@ function updateHeroForView() {
 
 function useView(next, scroll = false) {
   const changed = next !== view;
+  if (changed && dialog.open) dialog.close();
   view = next;
   const isWeaponView = view === "weapons" || view === "armory";
   if (changed && !isWeaponView) {
