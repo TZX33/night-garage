@@ -1019,13 +1019,39 @@ const cultureQueryAliases = [
   ["迈阿密", "迈阿密风云"], ["高司令", "亡命驾驶"],
 ];
 
-function expandCultureQuery(raw) {
-  let out = String(raw || "");
-  const low = out.toLowerCase();
-  for (const [alias, target] of cultureQueryAliases) {
-    if (low.includes(alias)) out += " " + target;
+function normalizeSearchText(value) {
+  return String(value ?? "").toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "")
+    .replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim();
+}
+
+function makeSearchMatcher(query, identityAliases = []) {
+  const words = normalizeSearchText(query).split(" ").filter(Boolean);
+  const aliases = [...cultureQueryAliases, ...identityAliases.map(([alias, target]) => [alias, target, true])]
+    .map(([alias, target, identityOnly]) => ({
+      phrase: normalizeSearchText(alias).split(" "),
+      target: normalizeSearchText(target),
+      identityOnly,
+    }))
+    .sort((first, second) => second.phrase.length - first.phrase.length);
+  const groups = [];
+  for (let i = 0; i < words.length;) {
+    const match = aliases.find(({phrase}) => phrase.every((word, offset) => word === words[i + offset]));
+    if (match) {
+      const {phrase, target, identityOnly} = match;
+      groups.push({terms: [phrase.join(" "), target], identityOnly});
+      i += phrase.length;
+    } else {
+      groups.push({terms: [words[i]]});
+      i++;
+    }
   }
-  return out;
+  // Each search term must match, but an alias and its canonical form are alternatives.
+  return (identityText, contextText = "") => {
+    const identity = normalizeSearchText(identityText);
+    const context = normalizeSearchText(contextText);
+    return groups.every(({terms, identityOnly}) => terms.some(term =>
+      identity.includes(term) || (!identityOnly && context.includes(term))));
+  };
 }
 
 function vehicleLoreFor(row) {
@@ -1163,8 +1189,7 @@ function renderVehicles() {
       [...vehicles.values()].map(row => recordFor(row.slug));
   }
 
-  const normalized = value => String(value ?? "").toLowerCase().replace(/[^a-z0-9\p{Letter}\p{Number}]+/gu, " ").trim();
-  const words = normalized(expandCultureQuery(query)).split(/\s+/).filter(Boolean);
+  const matchesSearch = query && makeSearchMatcher(query);
   const options = isGarage ? all : [...vehicles.values()];
   const available = new Set(options.map(row => classes[row.class]?.[1]));
 
@@ -1200,7 +1225,7 @@ function renderVehicles() {
     if (photoFilter === "hd" && !hasHdPhoto(row)) return false;
     if (photoFilter === "standout-img" && !row.localImg) return false;
 
-    const haystack = normalized([
+    return !matchesSearch || matchesSearch([
       row.name, row.supp.gameZh, row.supp.officialZh, row.supp.zh, row.supp.labZh, row.personal?.zh, row.ref.zh,
       ...(row.aliases ?? []),
       row.standoutSet, row.standoutSetZh, row.baseName, row.isStandout ? "特别版 standout" : "基础款",
@@ -1210,7 +1235,6 @@ function renderVehicles() {
       lore?.directCinema ? "影视同款 电影" : "",
       row.local?.location, row.local?.tracker, isGarage ? row.local?.note : ""
     ].join(" "));
-    return words.every(word => haystack.includes(word));
   }).sort((a, b) => {
     const byNameZh = (a.supp.gameZh || a.name).replace(/^'\d+/, "").localeCompare(
       (b.supp.gameZh || b.name).replace(/^'\d+/, ""), "zh-CN", {numeric: true});
@@ -2081,7 +2105,7 @@ window.NG_BRIDGE = {
   localPhotos,
   armoryStorageOptions,
   renderLoreCard,
-  expandCultureQuery,
+  makeSearchMatcher,
   getRecords: () => records,
   currentRecords,
   saveRecords,

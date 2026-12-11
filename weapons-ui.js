@@ -112,10 +112,6 @@
     '</optgroup>'
   ).join("");
 
-  function normalizeText(value) {
-    return String(value ?? "").toLowerCase().replace(/[^a-z0-9\p{Letter}\p{Number}]+/gu, " ").trim();
-  }
-
   function isWeaponWishlisted(slug) {
     return (getRecords().weaponWishlist ?? []).includes(slug);
   }
@@ -325,11 +321,7 @@
     renderArmoryTabs(isArmory);
 
     const queryRaw = $("weapon-search").value.trim();
-    let expandedQuery = B.expandCultureQuery ? B.expandCultureQuery(queryRaw) : queryRaw;
-    for (const [zhAlias, enTerm] of searchAliases) {
-      if (queryRaw.includes(zhAlias)) expandedQuery += " " + enTerm;
-    }
-    const words = normalizeText(expandedQuery).split(/\s+/).filter(Boolean);
+    const matchesSearch = queryRaw && B.makeSearchMatcher(queryRaw, searchAliases);
     const colFilter = $("weapon-collection-filter").value;
 
     const recs = getRecords();
@@ -355,18 +347,15 @@
         if (colFilter === "wish" && !isWeaponWishlisted(row.slug)) return false;
         if (colFilter === "owned" && !row.local) return false;
       }
-      if (words.length) {
-        const hay = normalizeText([
-          row.nameZh, row.name, row.manufacturer, row.manufacturerZh,
-          row.classZh, row.class, row.realLife, row.realLifeZh,
-          row.caliber, row.fireMode, row.baseName,
-          ...(lore?.movies ?? []), lore?.movieNote, lore?.brandNote, lore?.naming,
-          lore?.directCinema ? "影视同款 电影" : "",
-          row.local?.storage, row.local?.note, formatAttSummary(row.local),
-        ].join(" "));
-        if (!words.every(w => hay.includes(w))) return false;
-      }
-      return true;
+      return !matchesSearch || matchesSearch([
+        row.nameZh, row.name, row.manufacturer, row.manufacturerZh,
+        row.classZh, row.class, row.realLife, row.realLifeZh,
+        row.caliber, row.fireMode, row.baseName,
+      ].join(" "), [
+        ...(lore?.movies ?? []), lore?.movieNote, lore?.brandNote, lore?.naming,
+        lore?.directCinema ? "影视同款 电影" : "",
+        row.local?.storage, row.local?.note, formatAttSummary(row.local),
+      ].join(" "));
     });
 
     // Render 9 symmetrical category chips
