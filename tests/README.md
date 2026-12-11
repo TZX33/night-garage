@@ -4,5 +4,5 @@
 
 - 在本地运行：`npm ci`、`npm run install:test-browser`、`npm run test:storage`。
 - 两个固定测试备份来自修复前的版本，仅含隔离测试浏览器里创建的样例数据。不要用现版覆盖这些历史样本。
-- GitHub Actions 检查每次推送和 PR。Netlify 也运行同一个 `npm run build`，存档测试通过后才生成 `dist`；失败不会替换线上版本。正常发布后可用响应头 `X-Night-Garage-Tested-Commit` 核对经过测试的提交。
+- GitHub Actions 检查每次推送和 PR，主分支也必须通过测试才可部署旧 GitHub Pages 入口。Netlify 运行同一个 `npm run build`，存档测试通过后才生成 `dist`；失败不会替换线上版本。正常发布后可用响应头 `X-Night-Garage-Tested-Commit` 核对经过测试的提交。
 - 常规发布不要更换正式站域名、浏览器存储键、截图数据库或已有载具／武器 ID。必须改时应先做兼容迁移，并新增历史样本覆盖迁移前后。
