@@ -84,9 +84,29 @@ window.NightGaragePhotos = (() => {
     }
     const id = newPhotoId();
     const asset = {id, original, thumbnail, width, height};
-    await transact("readwrite", store => store.add(asset));
+    try {
+      await transact("readwrite", store => store.add(asset));
+    } catch (error) {
+      // Some WebKit storage sessions reject Blobs but will store the same bytes.
+      if (error?.name !== "UnknownError" || !error.message.includes("Error preparing Blob/File data")) throw error;
+      const [originalBytes, thumbnailBytes] = await Promise.all([original.arrayBuffer(), thumbnail.arrayBuffer()]);
+      await transact("readwrite", store => store.add({
+        id, width, height, originalBytes, thumbnailBytes,
+        originalType: original.type, thumbnailType: thumbnail.type,
+      }));
+    }
     showAsset(asset);
     return id;
+  }
+
+  async function readPhoto(id) {
+    const asset = await transact("readonly", store => store.get(id));
+    if (!asset?.originalBytes) return asset;
+    return {
+      ...asset,
+      original: new Blob([asset.originalBytes], {type: asset.originalType}),
+      thumbnail: new Blob([asset.thumbnailBytes], {type: asset.thumbnailType}),
+    };
   }
 
   function showAsset(asset) {
@@ -104,7 +124,7 @@ window.NightGaragePhotos = (() => {
     const missing = [...ids].filter(id => !urls.has(id));
     const assets = [];
     for (const id of missing) {
-      const asset = await transact("readonly", store => store.get(id));
+      const asset = await readPhoto(id);
       if (asset) assets.push(asset);
     }
     return assets.map(showAsset).some(Boolean);
@@ -125,7 +145,7 @@ window.NightGaragePhotos = (() => {
     const originals = [];
     const photos = [];
     for (const id of ids) {
-      const asset = await transact("readonly", store => store.get(id));
+      const asset = await readPhoto(id);
       if (!asset) throw new Error("Original photograph is missing");
       photos.push({id, length: asset.original.size});
       originals.push(asset.original);
