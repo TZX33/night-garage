@@ -1,0 +1,12 @@
+{
+  "name": "night-garage",
+  "private": true,
+  "scripts": {
+    "install:test-browser": "playwright install --only-shell chromium",
+    "test:storage": "playwright test",
+    "build": "npm run test:storage && node scripts/package-site.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

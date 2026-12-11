@@ -1,3 +1,6 @@
 [build]
-  publish = "."
-  command = ""
+  publish = "dist"
+  command = "npm run install:test-browser && npm run build"
+
+[build.environment]
+  NODE_VERSION = "22"

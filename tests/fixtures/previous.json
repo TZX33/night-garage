@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "garage": [
+    {
+      "id": "karin-futo-85",
+      "name": "'85 Karin Futo",
+      "note": "release persistence QA",
+      "photo": "",
+      "location": "",
+      "tracker": "",
+      "register": null,
+      "sale": null,
+      "updated": 1796979838659
+    },
+    {
+      "id": "class-act-comet",
+      "name": "Class Act Comet",
+      "note": "",
+      "photo": "",
+      "location": "",
+      "tracker": "",
+      "register": null,
+      "sale": null,
+      "updated": 1796978941426
+    }
+  ],
+  "tips": [],
+  "references": [],
+  "wishlist": [],
+  "armory": [
+    {
+      "id": "assassin-nipper-38",
+      "name": "刺客尼珀.38",
+      "storage": "随身主力",
+      "pricePaid": null,
+      "attachments": {},
+      "note": "",
+      "photo": "",
+      "updated": 1796979247910
+    },
+    {
+      "id": "baseball-bat",
+      "name": "棒球棒",
+      "storage": "",
+      "pricePaid": null,
+      "attachments": {},
+      "note": "",
+      "photo": "",
+      "updated": 1796978941455
+    }
+  ],
+  "weaponWishlist": [],
+  "exportedAt": "2026-12-11T09:04:33.465Z"
+}
