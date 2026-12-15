@@ -2202,7 +2202,9 @@ function mergeRecordSets(base, incoming, {preserveLocalPhotos = false, respectTo
   for (const row of [...(base.unreadable ?? []), ...(incoming.unreadable ?? [])]) {
     unreadable.set(JSON.stringify(row), row);
   }
-  const tombstones = respectTombstones ? mergeTombstoneMaps(base.tombstones, incoming.tombstones) : mergeTombstoneMaps(base.tombstones, {});
+  const tombstones = respectTombstones
+    ? mergeTombstoneMaps(base.tombstones, incoming.tombstones)
+    : normalizeTombstones(incoming.tombstones);
   const mergeWishlist = (col) => {
     const set = new Set([...(base[col] ?? []), ...(incoming[col] ?? [])]);
     if (respectTombstones) {
@@ -2379,11 +2381,15 @@ async function pullCloudWithCode(rawCode, mode = "merge") {
     else flash(msg);
     return;
   }
-  // Compute final snapshot right before synchronous local commit using freshest local state
+  // Compute final snapshot right before synchronous local commit using freshest local state.
+  // Only apply local deletion tombstones when syncing an already-bound recovery code with non-empty local data;
+  // restoring/binding a recovery code on an unbound or empty device must recover everything from the cloud snapshot.
+  const wasSameBoundCode = cloudMeta?.code === code;
   const localNow = recordStoreUnreadable ? emptyRecords : currentRecords();
+  const respectTombstones = Boolean(wasSameBoundCode && recordCount(localNow) > 0);
   const finalRecords = mode === "replace"
     ? attachLocalPhotos(remote, localNow)
-    : mergeRecordSets(localNow, remote, {preserveLocalPhotos: true, respectTombstones: true});
+    : mergeRecordSets(localNow, remote, {preserveLocalPhotos: true, respectTombstones});
   if (!saveRecords(finalRecords, true, {allowRecover: true, skipCloudPush: true})) {
     if (feedback) feedback.textContent = "本机写入失败，未能应用云端恢复。";
     return;

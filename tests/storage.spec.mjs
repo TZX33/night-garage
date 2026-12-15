@@ -310,6 +310,21 @@ test("recovery-code cloud backup works end-to-end against real cloud-backup.mjs 
   await expect(page.locator("#dialog .cloud-code")).toHaveText(code);
   await page.locator('#dialog [data-action="close"]').first().click();
   await assertLibraries(page, [newCar, oldCar], [newGun]);
+
+  // Also verify: unbinding, deleting locally (creating local tombstone), then re-entering recovery code restores cloud items cleanly
+  await page.locator(".top-backup").click();
+  await page.locator('#dialog [data-action="cloud-disconnect"]').click();
+  await page.locator('#dialog [data-action="close"]').first().click();
+  await page.locator('nav a[href="#garage"]').click();
+  await page.locator(`#vehicle-list [data-action="garage-edit"][data-id="${newCar}"]`).click();
+  await page.locator('#dialog [data-action="garage-remove-confirm"]').click();
+  await page.locator('#dialog [data-action="delete-record"]').click();
+  await page.locator(".top-backup").click();
+  await page.locator("#cloud-code-input").fill(code);
+  await page.locator('#cloud-restore-form button[type="submit"]').click();
+  await expect(page.locator("#dialog .cloud-code")).toHaveText(code);
+  await page.locator('#dialog [data-action="close"]').first().click();
+  await assertLibraries(page, [newCar, oldCar], [newGun]);
 });
 
 test("Canis Mesa voice alias and factory trims, cinema blue border color, and armory attachment uncheck work", async ({context, page}) => {
