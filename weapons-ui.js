@@ -122,8 +122,43 @@
 
   function recordForWeapon(slug) {
     const base = weapons.get(slug);
-    if (!base) return null;
     const local = armoryEntry(slug);
+    if (!base) {
+      if (!local && !isWeaponWishlisted(slug)) return null;
+      return {
+        slug,
+        name: local?.name || slug,
+        nameZh: local?.name || slug,
+        class: "Other",
+        classZh: "历史收藏",
+        catKey: "other",
+        manufacturer: "",
+        manufacturerZh: "",
+        damage: null,
+        accuracy: null,
+        range: null,
+        clipSize: null,
+        price: null,
+        caliber: "",
+        fireMode: "",
+        slot: "",
+        attachments: [],
+        attCount: 0,
+        realLife: "",
+        realLifeZh: "",
+        edition: "standard",
+        isUnique: false,
+        baseSlug: "",
+        baseName: "",
+        spoiler: false,
+        acquireSafe: "历史存档条目（当前图鉴未收录该 ID）",
+        unlockRaw: "",
+        image: "",
+        imageFromBase: false,
+        sourceUrl: "",
+        local,
+      };
+    }
     return {...base, local};
   }
 
@@ -155,7 +190,7 @@
       : (row.imageFromBase ? '<span>同型参考</span>' : '');
     if (src) {
       return '<button class="model-icon model-thumb weapon-thumb" data-action="weapon" data-id="' + row.slug +
-        '" aria-label="查看 ' + escapeHtml(row.nameZh) + ' 详情"><img src="' + escapeHtml(src) +
+        '" aria-label="查看 ' + escapeHtml(row.nameZh) + ' 详情"><img data-game-image src="' + escapeHtml(src) +
         '" alt="" loading="lazy" decoding="async">' + badge + subTag + '</button>';
     }
     return '<button class="model-icon no-vehicle-photo" data-action="weapon" data-id="' + row.slug +
@@ -176,7 +211,15 @@
       '" title="' + (owned ? '已在我的枪械库（点击编辑配件与备注）' : '加入我的枪械库') + '">' + icon(owned ? "edit" : "plus") + '</button>';
   }
 
+  function canCompareWeapon(row) {
+    return Boolean(row && (!row.spoiler || showSpoilers));
+  }
+
   function weaponCompareButton(row) {
+    if (!canCompareWeapon(row)) {
+      return '<button class="square" disabled aria-label="展开剧情枪后可对比：' + escapeHtml(row.nameZh) +
+        '" title="当前已隐藏剧情枪，展开后可加入对比">' + icon("compare") + '</button>';
+    }
     const selected = wComparison.has(row.slug);
     return '<button class="square' + (selected ? ' on' : '') + '" data-action="weapon-compare-toggle" data-id="' + row.slug +
       '" aria-pressed="' + selected + '" aria-label="' + (selected ? '取消对比：' : '加入对比：') + escapeHtml(row.nameZh) +
@@ -186,7 +229,7 @@
   function formatAttSummary(local) {
     if (!local?.attachments) return "";
     const items = Object.entries(local.attachments)
-      .filter(([, v]) => v && (v.on || v.note))
+      .filter(([, v]) => v && v.on)
       .map(([cat, v]) => v.note ? cat + ":" + v.note : cat);
     return items.length ? "已装配件：" + items.join(" · ") : "";
   }
@@ -248,7 +291,7 @@
       ? '<div class="model-sorted-value">可改配件大类：<strong>' + formatMetric(row, "attCount") + '</strong></div>'
       : '';
 
-    return '<article class="vehicle-row' + (row.isUnique ? ' is-standout' : '') + '">' +
+    return '<article class="vehicle-row' + (row.isUnique ? ' is-standout' : '') + (loreInfo?.directCinema ? ' is-cinema' : '') + '">' +
       '<div class="model">' + weaponThumb(row) + '<div class="model-info">' +
       '<button class="model-title" data-action="weapon" data-id="' + row.slug + '">' + escapeHtml(row.nameZh) + '</button>' +
       aliasLine + protoLine + sortExtra +
@@ -283,7 +326,7 @@
         const rank = x => (x.spoiler ? 2 : x.isUnique ? 1 : 0);
         const r = (rank(a) - rank(b)) * dir;
         if (r !== 0) return r;
-        return cmpText(a.nameZh, b.nameZh);
+        return cmpText(a.nameZh, b.nameZh) * dir;
       }
       if (wSort === "nameZh") return cmpText(a.nameZh, b.nameZh) * dir;
       if (wSort === "nameEn") return a.name.localeCompare(b.name, "en", {numeric: true, sensitivity: "base"}) * dir;
@@ -399,10 +442,19 @@
 
     // Sort direction button text
     const dirBtn = $("weapon-sort-direction");
-    if (["default", "nameZh", "nameEn"].includes(wSort)) {
+    if (wSort === "default") {
+      dirBtn.textContent = wAsc ? "默认" : "倒序";
+    } else if (["nameZh", "nameEn"].includes(wSort)) {
       dirBtn.textContent = wAsc ? "A–Z" : "Z–A";
     } else {
       dirBtn.textContent = wAsc ? "低→高" : "高→低";
+    }
+
+    // Enforce spoiler barrier on compare selection
+    if (!showSpoilers) {
+      for (const s of [...wComparison]) {
+        if (weapons.get(s)?.spoiler) wComparison.delete(s);
+      }
     }
 
     // Update compare button
@@ -431,10 +483,14 @@
     listEl.className = layout === "gallery" ? "vehicle-gallery-layout" : "";
 
     if (!sorted.length) {
-      listEl.innerHTML = isArmory
+      const hasActiveFilters = Boolean(queryRaw || wCategory !== "all" || wVariant !== "all" || wSlot !== "all" || wCinemaOnly || (!isArmory && colFilter !== "all"));
+      listEl.innerHTML = isArmory && !pool.length
         ? '<div class="empty-state"><strong>' + (armoryTab === "owned" ? "我的枪械库还是空的" : "枪械心愿单还是空的") +
           '</strong><span>去「查枪」挑一把顺手的武器，点 ＋ 入库或 ★ 收藏心愿单。</span></div>'
-        : '<div class="empty-state"><strong>没有找到匹配的武器</strong><span>试试更短的关键词，或切回「全部」分类与槽位筛选。</span></div>';
+        : '<div class="empty-state"><strong>' + (isArmory ? "当前筛选条件下没有匹配的收藏" : "没有找到匹配的武器") +
+          '</strong><span>' + (hasActiveFilters
+            ? '试试放宽关键词或分类条件。<br><button class="link-btn" data-action="weapon-reset-filters">重置全部筛选</button>'
+            : '试试更短的关键词，或切回「全部」分类与槽位筛选。') + '</span></div>';
       $("weapon-footer").innerHTML = '<span>所有数据均不含剧透坐标与破衡攻略。</span>';
       return;
     }
@@ -524,8 +580,10 @@
       icon("star") + (wished ? '已在心愿单' : '加入心愿单') + '</button>' +
       '<button class="btn' + (owned ? '' : ' primary') + '" data-action="' + (owned ? 'armory-edit' : 'armory-add') + '" data-id="' + slug + '">' +
       icon(owned ? "edit" : "plus") + (owned ? '编辑配件与记录' : '加入我的枪械库') + '</button>' +
-      '<button class="btn" data-action="weapon-compare-toggle" data-id="' + slug + '">' +
-      icon("compare") + (inCmp ? '移出对比' : '加入对比') + '</button>' +
+      (canCompareWeapon(row)
+        ? '<button class="btn" data-action="weapon-compare-toggle" data-id="' + slug + '">' +
+          icon("compare") + (inCmp ? '移出对比' : '加入对比') + '</button>'
+        : '<button class="btn" disabled title="展开剧情枪后可参与对比">' + icon("compare") + '展开剧情枪后可对比</button>') +
       (row.sourceUrl ? link(row.sourceUrl, "Data: GTA Town") : '') +
       '</div>';
 
@@ -538,7 +596,7 @@
   }
 
   function compareWeaponsDialog() {
-    const rows = [...wComparison].map(recordForWeapon).filter(Boolean);
+    const rows = [...wComparison].map(recordForWeapon).filter(row => canCompareWeapon(row));
     if (rows.length < 2) {
       if (dialog.open) dialog.close();
       return;
@@ -627,7 +685,7 @@
       id: slug,
       name: row.nameZh || row.name,
       storage: row.slot === "sidearm" || row.slot === "longarm" ? "随身主力" : "",
-      pricePaid: row.price ?? null,
+      pricePaid: null,
       attachments: {},
       note: "",
       photo: "",
@@ -650,7 +708,7 @@
       attBlock = '<div class="field-set"><strong>已装配件清单（按官方可改大类勾选，可选填具体型号/涂装）</strong>' +
         '<div class="att-grid">' + row.attachments.map((cat, idx) => {
           const rec = savedAtts[cat] || {on: false, note: ""};
-          const checked = Boolean(rec.on || rec.note);
+          const checked = Boolean(rec.on);
           return '<div class="att-item' + (checked ? ' checked' : '') + '">' +
             '<label class="att-check"><input class="att-check-input" type="checkbox" name="att_on_' + idx + '"' +
             (checked ? ' checked' : '') + ' value="1"><span>' + escapeHtml(cat) + '</span></label>' +
@@ -672,7 +730,7 @@
         '<option value="' + opt + '"' + (saved.storage === opt ? ' selected' : '') + '>' + (opt || "未标注") + '</option>'
       ).join("") + '</select>') +
       field("实付入手价（$，选填）", '<input name="pricePaid" type="number" min="0" max="999999999" step="1" value="' +
-        (saved.pricePaid ?? "") + '" placeholder="例如：2900">') +
+        (saved.pricePaid ?? "") + '" placeholder="' + (row.price != null ? '参考价：' + row.price : '例如：2900') + '">') +
       '</div>' +
       attBlock +
       field("手感与使用备注（选填）", '<textarea name="note" maxlength="800" placeholder="例如：中距离点射极稳、装消音后潜行顺手">' +
@@ -704,7 +762,7 @@
       if (!k) continue;
       const on = values.has("att_on_" + i);
       const note = cleanText(values.get("att_note_" + i), 80);
-      if (on || note) attachments[k] = {on: true, note};
+      if (on || note) attachments[k] = {on, note};
     }
     const storageVal = values.get("storage");
     const rawPrice = values.get("pricePaid");
@@ -748,10 +806,17 @@
   }
 
   function toggleWeaponCompare(slug, inDialog = false) {
+    const target = weapons.get(slug);
+    if (!canCompareWeapon(target)) {
+      wComparison.delete(slug);
+      renderWeapons();
+      flash("当前已隐藏剧情枪，展开后才可加入对比");
+      return;
+    }
     if (wComparison.has(slug)) wComparison.delete(slug);
     else {
       if (wComparison.size >= 4) { flash("一次最多对比 4 把枪，请先取消一把。"); return; }
-      if (weapons.has(slug)) wComparison.add(slug);
+      wComparison.add(slug);
     }
     if (inDialog) {
       if (dialog.querySelector(".compare-table")) compareWeaponsDialog();
@@ -766,9 +831,36 @@
     "weapon-variant": id => { wVariant = id; wPageLimit = wBatch; renderWeapons(); },
     "weapon-slot": id => { wSlot = id; wPageLimit = wBatch; renderWeapons(); },
     "weapon-cinema-toggle": () => { wCinemaOnly = !wCinemaOnly; wPageLimit = wBatch; renderWeapons(); },
-    "weapon-spoiler-toggle": () => { showSpoilers = !showSpoilers; wPageLimit = wBatch; renderWeapons(); },
+    "weapon-spoiler-toggle": () => {
+      showSpoilers = !showSpoilers;
+      if (!showSpoilers) {
+        for (const s of [...wComparison]) {
+          if (weapons.get(s)?.spoiler) wComparison.delete(s);
+        }
+      }
+      wPageLimit = wBatch;
+      renderWeapons();
+    },
+    "weapon-reset-filters": () => {
+      wCategory = "all";
+      wVariant = "all";
+      wSlot = "all";
+      wCinemaOnly = false;
+      $("weapon-search").value = "";
+      $("weapon-collection-filter").value = "all";
+      wPageLimit = wBatch;
+      renderWeapons();
+    },
     "weapon-layout": id => { B.setLayout(id); renderWeapons(); },
-    "armory-tab": id => { armoryTab = id; wPageLimit = wBatch; renderWeapons(); },
+    "armory-tab": id => {
+      armoryTab = id;
+      wCategory = "all";
+      wVariant = "all";
+      wSlot = "all";
+      wCinemaOnly = false;
+      wPageLimit = wBatch;
+      renderWeapons();
+    },
     "weapon-more": () => { wPageLimit += wBatch; renderWeapons(); },
     "weapon-sort-by": id => setWeaponSort(id, wSort === id),
     "weapon-sort-direction": () => setWeaponSort(wSort, true),

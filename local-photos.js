@@ -124,8 +124,12 @@ window.NightGaragePhotos = (() => {
     const missing = [...ids].filter(id => !urls.has(id));
     const assets = [];
     for (const id of missing) {
-      const asset = await readPhoto(id);
-      if (asset) assets.push(asset);
+      try {
+        const asset = await readPhoto(id);
+        if (asset) assets.push(asset);
+      } catch {
+        // Skip unreadable single screenshot so other previews still restore.
+      }
     }
     return assets.map(showAsset).some(Boolean);
   }
@@ -141,21 +145,49 @@ window.NightGaragePhotos = (() => {
     }
   }
 
-  async function backup(records, ids) {
+  async function backup(records, ids, {allowMissing = false} = {}) {
     const originals = [];
     const photos = [];
+    const missing = [];
     for (const id of ids) {
-      const asset = await readPhoto(id);
-      if (!asset) throw new Error("Original photograph is missing");
+      let asset = null;
+      try {
+        asset = await readPhoto(id);
+      } catch {
+        asset = null;
+      }
+      if (!asset) {
+        if (!allowMissing) throw new Error("Original photograph is missing");
+        missing.push(id);
+        continue;
+      }
       photos.push({id, length: asset.original.size});
       originals.push(asset.original);
     }
-    const directory = new TextEncoder().encode(JSON.stringify({records, photos}));
+    const cleanRecords = missing.length ? JSON.parse(JSON.stringify(records)) : records;
+    if (missing.length) {
+      const missingSet = new Set(missing);
+      for (const col of ["garage", "references", "armory"]) {
+        if (!Array.isArray(cleanRecords[col])) continue;
+        for (const row of cleanRecords[col]) {
+          if (row && missingSet.has(row.photo)) row.photo = "";
+        }
+      }
+      if (Array.isArray(cleanRecords.unreadable)) {
+        for (const entry of cleanRecords.unreadable) {
+          if (entry?.data && typeof entry.data === "object" && missingSet.has(entry.data.photo)) {
+            entry.data.photo = "";
+          }
+        }
+      }
+    }
+    const directory = new TextEncoder().encode(JSON.stringify({records: cleanRecords, photos}));
     if (directory.length > directoryLimit) throw new Error("Backup index is too large");
     const prefix = new Uint8Array(backupMagic.length + 4);
     prefix.set(backupMagic);
     new DataView(prefix.buffer).setUint32(backupMagic.length, directory.length);
-    return new Blob([prefix, directory, ...originals], {type: "application/octet-stream"});
+    const blob = new Blob([prefix, directory, ...originals], {type: "application/octet-stream"});
+    return allowMissing ? {blob, missing, count: photos.length} : blob;
   }
 
   async function unpack(file) {

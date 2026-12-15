@@ -9,10 +9,12 @@ const prefsKey = "night-garage.prefs.v2";
 const referenceById = window.GARAGE_REFERENCES ?? {};
 const gameEvidenceById = window.GARAGE_GAME_EVIDENCE ?? {};
 const supplementById = window.GARAGE_SOURCE_SUPPLEMENT ?? {};
-const fusionPatch = window.GARAGE_FUSION_PATCH ?? {prototypeZhOverrides: {}, prototypeZh: {}, disputes: {}, covers: {}, aliases: {}};
+const fusionPatch = window.GARAGE_FUSION_PATCH ?? {prototypeZhOverrides: {}, prototypeZh: {}, disputes: {}, covers: {}, aliases: {}, appearances: {}};
 const standoutBundle = window.GARAGE_STANDOUT_CATALOG ?? {updated: "2026-12-10", entries: []};
 const localCovers = window.GARAGE_LOCAL_COVERS ?? {};
 const localPhotos = window.NightGaragePhotos;
+const vault = window.NightGarageVault;
+const revKey = "night-garage.records.rev.v1";
 
 const approvedMixedEditions = new Set(["vapid-ganado-70", "grotti-cheetah-95", "crest-kayak", "vapid-stanier-55", "dinka-enduro-72"]);
 const day = 86_400_000;
@@ -276,6 +278,22 @@ function normalizeWeaponAttachments(input) {
   return clean;
 }
 
+function normalizeTombstones(input) {
+  const clean = {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) return clean;
+  for (const col of ["garage", "tips", "references", "wishlist", "armory", "weaponWishlist"]) {
+    const map = input[col];
+    if (!map || typeof map !== "object" || Array.isArray(map)) continue;
+    const out = {};
+    for (const [id, ts] of Object.entries(map)) {
+      const t = number(ts, Number.MAX_SAFE_INTEGER);
+      if (validId(id) && t != null && t > 0) out[id] = t;
+    }
+    if (Object.keys(out).length) clean[col] = out;
+  }
+  return clean;
+}
+
 function normalizeRecords(input, recover = false) {
   const collections = ["garage", "tips", "references", "wishlist", "armory", "weaponWishlist"];
   if (!input || input.version !== 1 || !collections.some(key => Array.isArray(input[key]))) return null;
@@ -367,6 +385,7 @@ function normalizeRecords(input, recover = false) {
     armory: [...armory.values()],
     weaponWishlist: [...weaponWishlist],
     unreadable,
+    tombstones: normalizeTombstones(input.tombstones),
   };
 }
 
@@ -422,9 +441,20 @@ function updateCatalogMeasurements(base, snapshot) {
   return {...snapshot, entries, matched, skipped};
 }
 
-const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: [], armory: [], weaponWishlist: [], unreadable: []};
+const emptyRecords = {version: 1, garage: [], tips: [], references: [], wishlist: [], armory: [], weaponWishlist: [], unreadable: [], tombstones: {}};
 let recordStoreUnreadable = false;
 let records = readRecordsForUse() ?? emptyRecords;
+let currentLocalRev = Number(readStorage(revKey)) || 0;
+let vaultHydrated = false;
+let vaultWriteChain = Promise.resolve();
+let cloudMeta = vault?.readCloudMetaSync?.() ?? null;
+let cloudBindGen = 0;
+let cloudRetryAttempt = 0;
+let cloudStatus = ""; // "" | "syncing" | "ok" | "pending" | "conflict" | "oversize" | "error"
+let cloudStatusDetail = "";
+let cloudSyncTimer = null;
+let cloudSyncInFlight = false;
+let cloudConflictSnapshot = null;
 const savedPrefs = readStorage(prefsKey) ?? {};
 const bundledCatalog = normalizeCatalog(window.GARAGE_CATALOG);
 const cachedCatalog = normalizeCatalog(readStorage(catalogKey));
@@ -482,7 +512,21 @@ function readRecordsForUse() {
 }
 
 function currentRecords() {
-  return readRecordsForUse() ?? records;
+  let raw = null;
+  try { raw = localStorage.getItem(recordsKey); } catch {}
+  if (raw != null) {
+    const fresh = readRecordsForUse();
+    if (fresh) {
+      const lsRev = Number(readStorage(revKey)) || 0;
+      if (lsRev > currentLocalRev || (currentLocalRev === 0 && recordCount(records) === 0)) {
+        records = fresh;
+        if (lsRev > currentLocalRev) currentLocalRev = lsRev;
+        return fresh;
+      }
+      if (lsRev === currentLocalRev && currentLocalRev > 0) return fresh;
+    }
+  }
+  return records;
 }
 
 function isWishlisted(id) {
@@ -490,8 +534,8 @@ function isWishlisted(id) {
 }
 
 function recordsWithPhotos(snapshot) {
-  const unreadableRows = snapshot.unreadable.map(entry => entry?.data);
-  return [...snapshot.garage, ...snapshot.references, ...snapshot.armory, ...unreadableRows];
+  const unreadableRows = (snapshot?.unreadable ?? []).map(entry => entry?.data);
+  return [...(snapshot?.garage ?? []), ...(snapshot?.references ?? []), ...(snapshot?.armory ?? []), ...unreadableRows];
 }
 
 function originalPhotoIds(snapshot) {
@@ -499,7 +543,11 @@ function originalPhotoIds(snapshot) {
 }
 
 function discardUnreferencedPhotos(ids) {
-  const referenced = originalPhotoIds(currentRecords());
+  const referenced = originalPhotoIds(records);
+  const lsCopy = readRecordsForUse();
+  if (lsCopy) {
+    for (const id of originalPhotoIds(lsCopy)) referenced.add(id);
+  }
   for (const id of ids) {
     if (!referenced.has(id)) localPhotos.remove(id).catch(() => {});
   }
@@ -527,6 +575,47 @@ function readBackupMeta() {
   };
 }
 
+function recordCount(rec) {
+  if (!rec) return 0;
+  return (rec.garage?.length ?? 0) + (rec.wishlist?.length ?? 0) +
+    (rec.armory?.length ?? 0) + (rec.weaponWishlist?.length ?? 0) +
+    (rec.references?.length ?? 0) + (rec.tips?.length ?? 0) +
+    (rec.unreadable?.length ?? 0);
+}
+
+function queueVaultWrite(snapshot, rev) {
+  if (!vault?.savePrimary) return Promise.resolve(false);
+  vaultWriteChain = vaultWriteChain
+    .then(() => vault.savePrimary(snapshot, rev))
+    .catch(() => false);
+  return vaultWriteChain;
+}
+
+function applyAutoTombstones(prev, next) {
+  const now = Date.now();
+  const base = normalizeTombstones(next.tombstones ?? prev?.tombstones ?? {});
+  const rowCols = ["garage", "tips", "references", "armory"];
+  for (const col of rowCols) {
+    const prevIds = new Set((prev?.[col] ?? []).map(r => r.id));
+    const nextIds = new Set((next?.[col] ?? []).map(r => r.id));
+    const map = {...(base[col] ?? {})};
+    for (const id of prevIds) if (!nextIds.has(id)) map[id] = now;
+    for (const id of nextIds) delete map[id];
+    if (Object.keys(map).length) base[col] = map;
+    else delete base[col];
+  }
+  for (const col of ["wishlist", "weaponWishlist"]) {
+    const prevIds = new Set(prev?.[col] ?? []);
+    const nextIds = new Set(next?.[col] ?? []);
+    const map = {...(base[col] ?? {})};
+    for (const id of prevIds) if (!nextIds.has(id)) map[id] = now;
+    for (const id of nextIds) delete map[id];
+    if (Object.keys(map).length) base[col] = map;
+    else delete base[col];
+  }
+  return {...next, tombstones: base};
+}
+
 function updateBackupReminder() {
   const banner = $("storage-note");
   const titleEl = $("storage-title");
@@ -536,8 +625,35 @@ function updateBackupReminder() {
     banner.classList.add("needs-backup");
     titleEl.textContent = recordStoreUnreadable ? "暂时无法读取本机存档" : "部分旧记录需要恢复";
     descEl.textContent = recordStoreUnreadable ?
-      "原存档未被覆盖。请勿清除网站数据，再检查浏览器存储或恢复原有记录。" :
+      "原存档未被覆盖。请勿清除网站数据，点右侧「备份」可用恢复码或备份文件恢复。" :
       "可读取的记录照常显示和保存；异常条目也会保留，并随备份一起导出。";
+    return;
+  }
+  if (cloudStatus === "conflict") {
+    banner.classList.add("needs-backup");
+    titleEl.textContent = "云端备份有新版本待合并";
+    descEl.textContent = "未自动覆盖任何数据。点右侧「备份」可一键智能合并本机与云端记录。";
+    return;
+  }
+  if (cloudStatus === "oversize") {
+    banner.classList.add("needs-backup");
+    titleEl.textContent = "云备份未更新：文字记录超过 512 KB 上限";
+    descEl.textContent = "本机存档照常保存，但云端不会自动同步；请点右侧「备份」导出本地文件留存。";
+    return;
+  }
+  const persistHint = vault?.getPersistState?.() === "granted" ? "已启用持久存储保护。" : "";
+  if (cloudMeta?.code) {
+    const isPending = cloudMeta.pending || cloudStatus === "pending" || cloudStatus === "error";
+    banner.classList.toggle("needs-backup", cloudStatus === "error");
+    titleEl.textContent = cloudStatus === "syncing"
+      ? "正在同步到云备份…"
+      : isPending
+        ? "已保存在本机双保险，云备份待网络恢复后同步"
+        : "已开启恢复码云备份（本机 + 云端双保险）";
+    const lastText = cloudMeta.lastSyncedAt
+      ? "上次云端同步：" + new Date(cloudMeta.lastSyncedAt).toLocaleString("zh-CN", {hour12: false}) + "。"
+      : "";
+    descEl.textContent = (lastText || "文字记录自动同步到云端，") + "大尺寸截图仅存本机与手动 .ngbackup。" + persistHint;
     return;
   }
   const total = (records.garage?.length ?? 0) + (records.wishlist?.length ?? 0) +
@@ -548,11 +664,11 @@ function updateBackupReminder() {
   if (shouldRemind) {
     titleEl.textContent = meta.exportedAt
       ? "上次备份后又有 " + meta.editsSinceExport + " 次新改动，建议顺手备份"
-      : "你已保存 " + total + " 条个人记录，尚未导出过备份";
-    descEl.textContent = "记录已自动保存，不用每次退出前导出。换浏览器、设备或网址，以及清除网站数据前，可导出备份。";
+      : "你已保存 " + total + " 条记录，可开启免费恢复码云备份";
+    descEl.textContent = "记录已双写至本机 IndexedDB 保险库。若使用微信/应用内浏览器或常清缓存，建议点右侧「备份」开启云备份。" + persistHint;
   } else {
-    titleEl.textContent = "你的记录会自动保存在当前浏览器";
-    descEl.textContent = "关闭页面不用备份。换浏览器、设备或网址，以及清除网站数据前，可导出备份。";
+    titleEl.textContent = "你的记录已双写保存在当前浏览器（IndexedDB 保险库）";
+    descEl.textContent = "关闭页面不用手动保存。换浏览器、换设备或使用微信内置浏览器前，可在右侧「备份」开启恢复码云备份或导出文件。" + persistHint;
   }
 }
 
@@ -561,19 +677,45 @@ function markBackupSynced() {
   updateBackupReminder();
 }
 
-function saveRecords(next, fromImport = false) {
-  const stored = readRecordsForUse();
-  if (!stored) {
+function saveRecords(next, fromImport = false, options = {}) {
+  const {allowRecover = false, skipCloudPush = false} = options || {};
+  const allowBypass = Boolean(fromImport || allowRecover);
+  const storedLs = readRecordsForUse();
+  const prevSnapshot = currentRecords();
+  if (!storedLs && recordStoreUnreadable && !allowBypass) {
     updateBackupReminder();
-    flash("本机存档无法读取，已阻止覆盖原数据。");
+    flash("本机存档无法读取，已阻止覆盖原数据。可打开「备份」导入文件或从云端恢复。");
     return false;
   }
-  const previous = originalPhotoIds(stored);
-  if (!writeStorage(recordsKey, next)) {
+  const finalNext = (!fromImport && !skipCloudPush) ? applyAutoTombstones(prevSnapshot, next) : next;
+  const previousPhotos = originalPhotoIds(prevSnapshot);
+  const rev = Math.max(Date.now(), currentLocalRev + 1, (Number(readStorage(revKey)) || 0) + 1);
+  const lsOk = writeStorage(recordsKey, finalNext);
+  if (lsOk) writeStorage(revKey, rev);
+  if (!lsOk && !vault?.savePrimary) {
     flash("没有保存成功。请检查浏览器存储权限或空间。");
     return false;
   }
-  records = next;
+  const rollbackSnapshot = records;
+  const rollbackRev = currentLocalRev;
+  records = finalNext;
+  currentLocalRev = rev;
+  recordStoreUnreadable = false;
+  const idbPromise = queueVaultWrite(finalNext, rev);
+  if (!lsOk) {
+    idbPromise.then(ok => {
+      if (!ok && currentLocalRev === rev) {
+        records = rollbackSnapshot;
+        currentLocalRev = rollbackRev;
+        renderVehicles();
+        window.NG_WEAPONS_UI?.render();
+        flash("本机存储写入失败，之前的记录未改动，请检查浏览器隐私设置或空间。");
+      } else if (ok) {
+        discardUnreferencedPhotos(previousPhotos);
+      }
+    });
+    flash("本机基础缓存受限，已写入 IndexedDB 保险库，建议尽快备份。");
+  }
   if (fromImport) {
     markBackupSynced();
   } else {
@@ -581,10 +723,93 @@ function saveRecords(next, fromImport = false) {
     writeStorage(backupMetaKey, {exportedAt: meta.exportedAt, editsSinceExport: meta.editsSinceExport + 1});
     updateBackupReminder();
   }
+  if (cloudMeta?.code && !skipCloudPush) {
+    cloudRetryAttempt = 0;
+    cloudMeta = {...cloudMeta, pending: true};
+    vault?.saveCloudMeta?.(cloudMeta);
+    if (cloudStatus !== "conflict") cloudStatus = "pending";
+    updateBackupReminder();
+    scheduleCloudPush(1500);
+  }
   renderVehicles();
   window.NG_WEAPONS_UI?.render();
-  discardUnreferencedPhotos(previous);
+  if (lsOk) discardUnreferencedPhotos(previousPhotos);
   return true;
+}
+
+async function hydrateVault(fromResume = false) {
+  if (!vault) {
+    vaultHydrated = true;
+    return;
+  }
+  const startBindGen = cloudBindGen;
+  const startLocalRev = currentLocalRev;
+  if (!fromResume) {
+    vault.requestPersistence().then(() => updateBackupReminder()).catch(() => {});
+  }
+  const [idbPayload, loadedCloud] = await Promise.all([
+    vault.loadPrimary().catch(() => null),
+    vault.loadCloudMeta().catch(() => null),
+  ]);
+  if (startBindGen === cloudBindGen && loadedCloud?.code && (!cloudMeta?.code || loadedCloud.revision >= (cloudMeta.revision || 0))) {
+    cloudMeta = loadedCloud;
+  }
+  let lsRaw = null;
+  try { lsRaw = localStorage.getItem(recordsKey); } catch {}
+  const lsRev = Number(readStorage(revKey)) || 0;
+  const idbRecords = idbPayload?.records ? normalizeRecords(idbPayload.records, true) : null;
+  const idbRev = Number(idbPayload?.revision) || 0;
+
+  if (currentLocalRev > startLocalRev) {
+    // User already edited during hydration; merge recovered vault if it had data not yet in memory
+    if (idbRecords && recordCount(idbRecords) > 0 && idbRev > startLocalRev) {
+      const merged = mergeRecordSets(idbRecords, records, {preserveLocalPhotos: true});
+      saveRecords(merged, false, {allowRecover: true});
+    }
+  } else if ((lsRaw == null || recordStoreUnreadable) && idbRecords && (recordStoreUnreadable || recordCount(idbRecords) > 0)) {
+    records = idbRecords;
+    currentLocalRev = Math.max(currentLocalRev, idbRev || Date.now());
+    recordStoreUnreadable = false;
+    if (writeStorage(recordsKey, idbRecords)) writeStorage(revKey, currentLocalRev);
+    renderVehicles();
+    window.NG_WEAPONS_UI?.render();
+    refreshPersonalPreviews();
+    updateBackupReminder();
+    if (recordCount(idbRecords) > 0) {
+      flash("已从本机 IndexedDB 保险库自动恢复你的存档");
+    }
+  } else if (lsRaw != null && !recordStoreUnreadable) {
+    const freshLs = readRecordsForUse();
+    if (freshLs) {
+      if (idbRecords && idbRev > Math.max(lsRev, currentLocalRev) && (lsRev > 0 || recordCount(freshLs) === 0)) {
+        records = idbRecords;
+        currentLocalRev = idbRev;
+        if (writeStorage(recordsKey, idbRecords)) writeStorage(revKey, idbRev);
+        renderVehicles();
+        window.NG_WEAPONS_UI?.render();
+        refreshPersonalPreviews();
+      } else if (recordCount(freshLs) > 0 && (!idbRecords || idbRev < lsRev || lsRev === 0)) {
+        const nextRev = Math.max(lsRev, currentLocalRev, Date.now());
+        currentLocalRev = nextRev;
+        if (!lsRev) writeStorage(revKey, nextRev);
+        queueVaultWrite(freshLs, nextRev);
+      } else if (fromResume && lsRev > currentLocalRev) {
+        records = freshLs;
+        currentLocalRev = lsRev;
+        renderVehicles();
+        window.NG_WEAPONS_UI?.render();
+        refreshPersonalPreviews();
+      }
+    }
+  }
+  vaultHydrated = true;
+  updateBackupReminder();
+  if (cloudMeta?.code && cloudMeta.pending && cloudStatus !== "oversize" && navigator.onLine !== false) {
+    scheduleCloudPush(800);
+  }
+  if (dialog.open && $("cloud-backup-panel")) {
+    refreshCloudPanel();
+  }
 }
 
 function useCatalog() {
@@ -740,7 +965,8 @@ function recordFor(id) {
       personal,
       disputes: {},
       reviewedCover: null,
-      aliases: [],
+      aliases: fusionPatch.aliases?.[id] ?? [],
+      appearances: [],
       baseModel,
       prototype: model.real_life || baseModel?.real_life || "",
       prototypeZh: model.prototypeZh || baseProtoZh,
@@ -767,10 +993,11 @@ function recordFor(id) {
   const disputes = fusionPatch.disputes?.[id] ?? {};
   const reviewedCover = fusionPatch.covers?.[id] ?? null;
   const aliases = fusionPatch.aliases?.[id] ?? [];
+  const appearances = fusionPatch.appearances?.[id] ?? [];
 
   if (model) {
     const merged = {
-      ...model, ref, evidence, supp, local, personal, disputes, reviewedCover, aliases,
+      ...model, ref, evidence, supp, local, personal, disputes, reviewedCover, aliases, appearances,
       prototypeZh: overrideProtoZh || supp.prototypeZh || patchedProtoZh,
       cargo: scan.cargo ?? evidence.cargo ?? ref.cargo ?? supp.cargo ?? guide.cargo ?? evidence.gtabossCargo?.cargo,
       seats: scan.seats ?? model.seats ?? evidence.seats ?? supp.gtadbSeats ?? guide.seats,
@@ -801,7 +1028,13 @@ function recordFor(id) {
     for (const key of Object.keys(disputes)) merged[key] = null;
     return merged;
   }
-  return local ? {slug: id, name: local.name, local, personal, ref, evidence, supp, disputes, reviewedCover, aliases, prototypeZh: overrideProtoZh || patchedProtoZh} : null;
+  if (local || isWishlisted(id)) {
+    return {
+      slug: id, name: local?.name || id, class: "", local, personal, ref, evidence, supp,
+      disputes, reviewedCover, aliases, appearances, prototypeZh: overrideProtoZh || patchedProtoZh, isUnknown: true,
+    };
+  }
+  return null;
 }
 
 function chineseName(row) {
@@ -1005,7 +1238,8 @@ function metricSource(row, key) {
 
 function photoBadge(photo) {
   if (photo.personal) return "我的截图";
-  if (photo.standoutIndependent) return "特别版实机图";
+  if (photo.standoutIndependent) return "特别版棚拍图";
+  if (photo.kind === "Studio Vehicle Render") return "棚拍展示图";
   if (photo.baseFallback) return "基础款参考";
   if (isDetailPhoto(photo)) return isHdPhoto(photo) ? "高清局部" : "载具局部";
   if (photo.custom) return isHdPhoto(photo) ? "高清改装图" : "游戏改装图";
@@ -1116,7 +1350,8 @@ function renderVehicle(vehicle, order, photoFilter) {
   const referenceLabel = menuPhotoLabel(vehicle);
   const photoLabel = photo ? "查看游戏大图" : "查看" + referenceLabel;
   const badge = photo ? photoBadge(photo) : referenceLabel;
-  const standoutCorner = vehicle.isStandout ? '<span class="standout-corner">★ 特别版</span>' : "";
+  const standoutCorner = vehicle.isServiceVariant ? '<span class="standout-corner">勤务 / 改型</span>' :
+    vehicle.isStandout ? '<span class="standout-corner">★ 特别版</span>' : "";
 
   const image = thumb ? '<button class="model-icon model-thumb" type="button" data-action="' + photoAction + '" data-id="' + vehicle.slug +
     '" data-frame="' + frame + '" aria-label="' + photoLabel + '：' + escapeHtml(vehicle.name) + '">' + gameImage(thumb, "", true) +
@@ -1127,7 +1362,14 @@ function renderVehicle(vehicle, order, photoFilter) {
   const note = view === "garage" && vehicle.local?.note ? '<p class="row-note">' + escapeHtml(vehicle.local.note) + '</p>' : "";
   const extraTags = [];
   const loreInfo = vehicleLoreFor(vehicle);
-  if (vehicle.isStandout) extraTags.push('<span class="pill-tag gold">' + escapeHtml(vehicle.standoutSetZh || "特别版") + '</span>');
+  if (vehicle.isServiceVariant) {
+    extraTags.push('<span class="pill-tag">' + escapeHtml(vehicle.standoutSetZh || "勤务变体") + '</span>');
+    if (vehicle.unregistrable) extraTags.push('<span class="pill-tag amber">不可常规登记</span>');
+  } else if (vehicle.isStandout) {
+    extraTags.push('<span class="pill-tag gold">' + escapeHtml(vehicle.standoutSetZh || "特别版") + '</span>');
+  }
+  if (vehicle.editionZh) extraTags.push('<span class="pill-tag amber">' + escapeHtml(vehicle.editionZh) + '</span>');
+  if (vehicle.appearances?.length) extraTags.push('<span class="pill-tag">' + vehicle.appearances.length + ' 套原厂外观</span>');
   if (loreInfo?.directCinema) extraTags.push('<span class="pill-tag cinema">影视同款</span>');
   if (vehicle.local?.location) extraTags.push('<span class="pill-tag">' + escapeHtml(vehicle.local.location) + '</span>');
   if (vehicle.local?.tracker) extraTags.push('<span class="pill-tag amber">' + escapeHtml(vehicle.local.tracker) + '</span>');
@@ -1149,11 +1391,15 @@ function renderVehicle(vehicle, order, photoFilter) {
       (vehicle.supp.officialZh ? ' <span class="alias-origin">官译</span>' : '') + '</span>' : "";
   const prototype = prototypeSummary(vehicle);
   const original = prototype ? '<p class="model-prototype" title="' + escapeHtml(prototype) + '">' + escapeHtml(prototype) + '</p>' : "";
+  const sourceLabel = vehicle.url?.includes("gtabase.com") ? "GTABase" : "GTA Town";
+  const rowClasses = "vehicle-row" +
+    (vehicle.isStandout && !vehicle.isServiceVariant ? " is-standout" : "") +
+    (loreInfo?.directCinema ? " is-cinema" : "");
 
-  return '<article class="vehicle-row' + (vehicle.isStandout ? ' is-standout' : '') + '"><div class="model">' + image +
+  return '<article class="' + rowClasses + '"><div class="model">' + image +
     '<div class="model-info"><button class="model-title" type="button" data-action="vehicle" data-id="' + vehicle.slug + '">' +
     escapeHtml(gameName || vehicle.name) + '</button>' + alias + original + extraValue + '<div class="model-meta"><span>' + givenClass + '</span>' +
-    extraTags.join("") + link(vehicle.url, "GTA Town") + note + '</div></div></div>' + values +
+    extraTags.join("") + link(vehicle.url, sourceLabel) + note + '</div></div></div>' + values +
     '<div class="row-actions">' + wishButton(vehicle) + garageButton(vehicle) + compareButton(vehicle) + '</div></article>';
 }
 
@@ -1229,7 +1475,9 @@ function renderVehicles() {
     return !matchesSearch || matchesSearch([
       row.name, row.supp.gameZh, row.supp.officialZh, row.supp.zh, row.supp.labZh, row.personal?.zh, row.ref.zh,
       ...(row.aliases ?? []),
-      row.standoutSet, row.standoutSetZh, row.baseName, row.isStandout ? "特别版 standout" : "基础款",
+      ...(row.appearances ?? []).flatMap(a => [a.zh, a.en, a.kind]),
+      row.standoutSet, row.standoutSetZh, row.editionZh, row.baseName,
+      row.isServiceVariant ? "勤务 警车 出租车 救生 变体" : (row.isStandout ? "特别版 standout" : "基础款"),
       row.manufacturer, row.prototype, row.prototypeZh, row.supp.styleReference,
       row.class, classes[row.class]?.[0],
       ...(lore?.movies ?? []), lore?.movieNote, lore?.brandNote, lore?.naming,
@@ -1275,6 +1523,9 @@ function renderVehicles() {
     !isFiltered && isGarage ?
       (garageTab === "owned" ? '<strong>车库还是空的</strong><span>在图鉴里点车型右侧的「＋」即可入库。</span>' :
         '<strong>心愿单还是空的</strong><span>在图鉴里点车型右侧的「★」即可加入心愿单。</span>') :
+    isGarage && all.length ?
+      '<strong>当前筛选条件下没有匹配的记录</strong><span>你的' + (garageTab === "owned" ? '车库' : '心愿单') +
+      '里仍有 ' + all.length + ' 辆车未显示。<button class="link-btn" data-action="vehicle-reset-filters">重置筛选</button></span>' :
     '<strong>没有找到符合条件的车</strong><span>试试输入更短的车型名，或放宽分类和筛选条件。</span>';
 
   const suffix = visibleRows.length > pageLimit ? '<button class="link-btn" data-action="more">显示更多（余 ' + (visibleRows.length - pageLimit) + ' 辆）</button>' : "";
@@ -1420,9 +1671,22 @@ function vehicleDetails(id) {
   if (row.local?.tracker) personalMeta.push('实测追踪器：' + escapeHtml(row.local.tracker));
 
   const standoutRow = row.isStandout ?
-    '<dt>特别版系列</dt><dd><span class="pill-tag gold">★ Standout · ' + escapeHtml(row.standoutSetZh || row.standoutSet) + '</span>' +
+    '<dt>' + (row.isServiceVariant ? '变体归属' : '特别版系列') + '</dt><dd><span class="pill-tag' +
+    (row.isServiceVariant ? '' : ' gold') + '">' +
+    (row.isServiceVariant ? escapeHtml(row.standoutSetZh || '勤务变体') : '★ Standout · ' + escapeHtml(row.standoutSetZh || row.standoutSet)) +
+    '</span>' +
+    (row.editionZh ? ' <span class="pill-tag amber">' + escapeHtml(row.editionZh) + '</span>' : '') +
+    (row.unregistrable ? ' <span class="pill-tag amber">通常不可常规登记</span>' : '') +
     (row.baseSlug ? ' · 对应基础款：<button class="link-btn" data-action="vehicle" data-id="' + row.baseSlug + '">' +
       escapeHtml(supplementById[row.baseSlug]?.gameZh || row.baseName) + '</button>' : '') + '</dd>' : "";
+
+  const appearancesHtml = row.appearances?.length ?
+    '<section class="field-set"><p class="dialog-copy"><strong>同车系原厂外观 / 涂装版本（' + row.appearances.length +
+    ' 套）</strong> · 游戏内与主流资料库均归入同一车型，改装或偶遇时可见不同原厂外观套件：</p><div class="trim-list">' +
+    row.appearances.map(item =>
+      '<span class="trim-pill"><strong>' + escapeHtml(item.zh) + '</strong><span>' + escapeHtml(item.en) +
+      (item.price ? ' · ' + escapeHtml(item.price) : '') + '</span></span>'
+    ).join("") + '</div></section>' : "";
 
   const displayKeys = Object.keys(stats).filter(key => {
     if (Object.hasOwn(labFields, key) || Object.hasOwn(priceFields, key)) return false;
@@ -1443,7 +1707,7 @@ function vehicleDetails(id) {
         link(row.supp.styleReferenceSource, "外观对照来源") : '') +
       (row.ref.alternate ? '<br>另一来源指出 ' + escapeHtml(row.ref.alternate) + ' ' + link(row.ref.alternateSource, "另一考据来源") : '') +
       '</dd>' + (row.drivetrain ? '<dt>驱动形式</dt><dd>' + escapeHtml(row.drivetrain) + '</dd>' : '') + '</dl>' +
-      gallery + (photo ? menuPhotoDetails(row, photos) : '') +
+      gallery + (photo ? menuPhotoDetails(row, photos) : '') + appearancesHtml +
       (row.ref.offsiteHd ? '<p class="dialog-copy">' + offsiteHdLink(row) + '</p>' : '') +
       (extras ? '<p class="dialog-copy">官方改装细节图</p><div class="gallery-strip">' + extras + '</div>' : '') +
       (row.ref.gamePhotoLink ? '<p class="dialog-copy">' + link(row.ref.gamePhotoLink, "查看游戏车型参考图（站外）", "link-btn") + '</p>' : '') +
@@ -1453,7 +1717,7 @@ function vehicleDetails(id) {
         (row.top_speed_mph != null ? ' 实测速度仅记录来源测到的最高值，目前全库仅覆盖 54 款载具（含船机）。' : '') +
         (row.unshownRatingsSource ? ' 此车型的游戏图鉴未展示评分条，不参与这些评分的排序。' +
           link(row.unshownRatingsSource, 'GamesDB 车型记录') : '') + '</p>' +
-        '<p class="detail-sources">' + link(row.url, "Data: GTA Town") + link(row.evidence.op, "OP.GG 游戏评分") +
+        '<p class="detail-sources">' + (row.url.includes("gtatown.com") ? link(row.url, "Data: GTA Town") : "") + link(row.evidence.op, "OP.GG 游戏评分") +
         link(row.evidence.gtabase, "GTABase 车型规格") +
         link(row.reviewedRatingsSource, "补充的游戏内评分") +
         (scan?.seats != null ? link(scan.source, "扫描卡座位数") :
@@ -1496,11 +1760,15 @@ function priceSource(row, key) {
 
 function gameImageCredit(row, photo) {
   if (photo.standoutIndependent) {
-    return '<p class="photo-credit">GTA VI © Rockstar Games · Standout 特别版实机展示图 · ' +
+    return '<p class="photo-credit">GTA VI © Rockstar Games · Standout 特别版棚拍展示图 · ' +
+      link(photo.source, (photo.credit || 'GTABase') + ' 车型页面') + '</p>';
+  }
+  if (photo.kind === "Studio Vehicle Render") {
+    return '<p class="photo-credit">GTA VI © Rockstar Games · 载具棚拍展示图 · ' +
       link(photo.source, (photo.credit || 'GTABase') + ' 车型页面') + '</p>';
   }
   if (photo.baseFallback) {
-    return '<p class="photo-credit">暂缺该特别版独立图，当前展示对应基础款实机外形作参考（涂装与套件以游戏内特别版为准）。</p>';
+    return '<p class="photo-credit">暂缺该变体独立图，当前展示对应基础款外观作参考（涂装与套件以游戏内实机为准）。</p>';
   }
   return '<p class="photo-credit">' + (photo.personal ? '你的游戏截图' :
     photo.kind === 'Official Rockstar Media' ? 'GTA VI © Rockstar Games · ' + link(photo.source, 'Rockstar 官方媒体原图（宣传画面）') :
@@ -1620,7 +1888,8 @@ function dataSources() {
   ];
   openDialog("数据覆盖与来源", '<div class="metrics">' + counts.map(([name, value]) =>
     '<div class="metric"><span>' + name + '</span><strong>' + value + '</strong></div>').join("") + '</div>' +
-    '<p class="dialog-copy">载具库收录 277 款核验基础载具与 272 款无剧透 Standout 特别版；枪械库收录 211 件武器（常规基础枪、独特变体、近战与投掷物，默认隐藏 18 把剧情剧透枪）。两者均已匹配 Xbox 1.0.2.1 游戏内官方简中词库，且所有关键图源已本地离线打包。</p>' +
+    '<p class="dialog-copy">载具库收录 ' + baseRows.length + ' 款核验基础载具与 ' + standoutRows.length + ' 款无剧透 Standout 特别版及勤务变体；枪械库收录 ' +
+    (window.NIGHT_GARAGE_WEAPONS?.entries?.length ?? 0) + ' 件武器（常规基础枪、独特变体、近战与投掷物，默认隐藏 18 把剧情剧透枪）。两者均已匹配 Xbox 1.0.2.1 游戏内官方简中词库，且所有关键图源已替换为清晰棚拍图并本地离线打包。</p>' +
     '<p class="detail-sources">' + link("https://gtatown.com/creators/data?c=datasets", "GTA Town 载具与枪械数据集") +
       link("https://www.gtabase.com/gta-6/vehicles/", "GTABase 规格、价格与特别版图") +
       link("https://github.com/psviethoa/gta6-text-lang/tree/932ac7cd076d67017eab4272c4fa7429243da638#contents", "Xbox 1.0.2.1 游戏内简中文本") +
@@ -1818,20 +2087,383 @@ function saveTipForm(form) {
   } else formError(form, "没有保存成功。请检查浏览器存储权限或空间。");
 }
 
+function renderCloudPanelMarkup() {
+  const persistText = vault?.getPersistState?.() === "granted"
+    ? "本机已获得持久存储保护"
+    : "本机已启用 IndexedDB + localStorage 双保险";
+  if (cloudMeta?.code) {
+    const syncText = cloudStatus === "syncing"
+      ? "正在与云端同步…"
+      : cloudStatus === "conflict"
+        ? "检测到云端有较新版本（版本 #" + (cloudConflictSnapshot?.remoteRevision ?? "?") + "），未覆盖任何数据。"
+        : cloudStatus === "oversize"
+          ? "文字存档超过 512 KB 云端上限，云备份未更新。请使用下方「导出本地备份」。"
+          : cloudMeta.pending || cloudStatus === "pending"
+            ? "本地有未上传改动，网络畅通后将自动同步。" + (cloudStatusDetail ? " " + cloudStatusDetail : "")
+            : cloudMeta.lastSyncedAt
+              ? "已同步（版本 #" + cloudMeta.revision + " · " + new Date(cloudMeta.lastSyncedAt).toLocaleString("zh-CN", {hour12: false}) + "）"
+              : "已绑定恢复码，等待同步。";
+    const conflictButtons = cloudStatus === "conflict"
+      ? '<div class="dialog-actions"><button class="btn primary" data-action="cloud-resolve-merge">智能合并并同步（推荐）</button>' +
+        '<button class="btn" data-action="cloud-resolve-push">用本机覆盖云端</button>' +
+        '<button class="btn" data-action="cloud-resolve-pull">用云端替换本机</button></div>'
+      : '';
+    return '<div class="cloud-box" id="cloud-backup-panel">' +
+      '<p class="dialog-copy"><strong>恢复码云备份（已开启 · 无需账号）</strong> · ' + persistText + '</p>' +
+      '<p class="dialog-copy">换手机、换浏览器、微信误清缓存时，输入下方恢复码即可找回全部车库、枪械库、配件与心愿单（文字记录自动云同步；大尺寸截图仍仅存本机与手动 .ngbackup）。</p>' +
+      '<div class="cloud-code-row"><code class="cloud-code">' + escapeHtml(cloudMeta.code) + '</code>' +
+      '<button class="btn" data-action="cloud-copy">复制恢复码</button></div>' +
+      '<p class="cloud-status' + (cloudStatus === "conflict" || cloudStatus === "error" || cloudStatus === "oversize" ? " warn" : "") + '">' + escapeHtml(syncText) + '</p>' +
+      conflictButtons +
+      '<div class="dialog-actions"><button class="btn" data-action="cloud-sync-now">立即同步</button>' +
+      '<button class="btn" data-action="cloud-pull-now">从云端拉取合并</button>' +
+      '<button class="btn danger" data-action="cloud-disconnect">解绑本机</button></div></div>';
+  }
+  return '<div class="cloud-box" id="cloud-backup-panel">' +
+    '<p class="dialog-copy"><strong>恢复码云备份（免费 · 无需注册登录）</strong> · ' + persistText + '</p>' +
+    '<p class="dialog-copy">手机后台杀进程、微信/应用内浏览器清理缓存或换设备时，可凭一串专属恢复码找回全部文字记录（车库、枪械库、配件清单、心愿单、自定义备注）。<strong>不存大尺寸截图</strong>，截图请用下方本地备份。</p>' +
+    '<div class="dialog-actions"><button class="btn primary" data-action="cloud-enable">一键开启并生成恢复码</button></div>' +
+    '<form id="cloud-restore-form" class="cloud-code-row" style="margin-top:8px">' +
+    '<input id="cloud-code-input" name="code" maxlength="26" placeholder="已有恢复码？输入 NG-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">' +
+    '<button type="submit" class="btn">恢复并绑定</button></form>' +
+    '<p id="cloud-feedback" class="cloud-status"></p></div>';
+}
+
+function refreshCloudPanel() {
+  const existing = $("cloud-backup-panel");
+  if (!existing) return;
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = renderCloudPanelMarkup();
+  existing.replaceWith(wrapper.firstElementChild);
+}
+
 function backupDialog() {
   openDialog("备份与恢复",
-    '<p class="dialog-copy"><strong>日常记录自动保存。</strong>备份用于换浏览器、换网址、换设备或清除网站数据前迁移，不用每次退出前导出。</p>' +
-    '<p class="dialog-copy">备份包含我的车库、我的枪械库（含配件清单）、心愿单、补录资料和截图原文件，不包含图鉴数据库。兼容旧版夜航车库备份并保留旧版个人笔记数据。</p>' +
-    '<p class="dialog-copy">导入时与当前记录增量合并，同一条记录取更新时间较新的一份，不清空现有内容。</p>' +
+    renderCloudPanelMarkup() +
+    '<div class="cloud-box">' +
+    '<p class="dialog-copy"><strong>本地文件备份（含原尺寸截图）</strong></p>' +
+    '<p class="dialog-copy">导出完整存档（含车库、枪械库、配件、心愿单、补录资料和截图原文件）。导入时与当前记录增量合并，同一条记录取较新的一份，不清空现有内容。</p>' +
     '<div class="dialog-actions"><button class="btn primary" data-action="export">' + icon("backup") +
-    '导出备份</button><button class="btn" data-action="import-pick">选择备份文件</button>' +
+    '导出本地备份</button><button class="btn" data-action="import-pick">导入备份文件</button>' +
     '<input id="backup-input" type="file" accept=".ngbackup,.json,application/json" hidden></div>' +
-    '<p id="backup-feedback" class="inline-alert" role="status"></p>');
+    '<p id="backup-feedback" class="inline-alert" role="status"></p></div>');
+}
+
+function attachLocalPhotos(targetRecords, localSource) {
+  if (!localSource) return targetRecords;
+  const copyCol = (col) => {
+    const localPhotoById = new Map((localSource[col] ?? []).filter(r => r?.photo).map(r => [r.id, r.photo]));
+    return (targetRecords[col] ?? []).map(row => (!row.photo && localPhotoById.has(row.id)) ? {...row, photo: localPhotoById.get(row.id)} : row);
+  };
+  return {
+    ...targetRecords,
+    garage: copyCol("garage"),
+    references: copyCol("references"),
+    armory: copyCol("armory"),
+  };
+}
+
+function mergeTombstoneMaps(a, b) {
+  const out = {};
+  for (const col of ["garage", "tips", "references", "wishlist", "armory", "weaponWishlist"]) {
+    const merged = {...(a?.[col] ?? {})};
+    for (const [id, ts] of Object.entries(b?.[col] ?? {})) {
+      if (!merged[id] || ts > merged[id]) merged[id] = ts;
+    }
+    if (Object.keys(merged).length) out[col] = merged;
+  }
+  return out;
+}
+
+function mergeRecordRows(existing, incoming, {preserveLocalPhotos = false, tombstones = null} = {}) {
+  const rows = new Map(existing.map(row => [row.id, row]));
+  for (const row of incoming) {
+    const old = rows.get(row.id);
+    if (!old) {
+      rows.set(row.id, row);
+    } else if (row.updated > old.updated) {
+      const photo = preserveLocalPhotos ? (row.photo || old.photo || "") : row.photo;
+      rows.set(row.id, {...row, photo});
+    } else if (preserveLocalPhotos && !old.photo && row.photo) {
+      rows.set(row.id, {...old, photo: row.photo});
+    }
+  }
+  if (tombstones) {
+    for (const [id, row] of [...rows.entries()]) {
+      const deletedAt = tombstones[id] || 0;
+      if (deletedAt && deletedAt > (row.updated || 0)) rows.delete(id);
+    }
+  }
+  return [...rows.values()];
+}
+
+function mergeRecordSets(base, incoming, {preserveLocalPhotos = false, respectTombstones = false} = {}) {
+  const unreadable = new Map();
+  for (const row of [...(base.unreadable ?? []), ...(incoming.unreadable ?? [])]) {
+    unreadable.set(JSON.stringify(row), row);
+  }
+  const tombstones = respectTombstones ? mergeTombstoneMaps(base.tombstones, incoming.tombstones) : mergeTombstoneMaps(base.tombstones, {});
+  const mergeWishlist = (col) => {
+    const set = new Set([...(base[col] ?? []), ...(incoming[col] ?? [])]);
+    if (respectTombstones) {
+      const delBase = base.tombstones?.[col] ?? {};
+      const delInc = incoming.tombstones?.[col] ?? {};
+      for (const id of [...set]) {
+        const inBase = (base[col] ?? []).includes(id);
+        const inInc = (incoming[col] ?? []).includes(id);
+        if ((inBase && !inInc && delInc[id]) || (!inBase && inInc && delBase[id])) {
+          set.delete(id);
+        }
+      }
+    }
+    return [...set];
+  };
+  return {
+    version: 1,
+    garage: mergeRecordRows(base.garage ?? [], incoming.garage ?? [], {preserveLocalPhotos, tombstones: respectTombstones ? tombstones.garage : null}),
+    tips: mergeRecordRows(base.tips ?? [], incoming.tips ?? [], {preserveLocalPhotos: false, tombstones: respectTombstones ? tombstones.tips : null}),
+    references: mergeRecordRows(base.references ?? [], incoming.references ?? [], {preserveLocalPhotos, tombstones: respectTombstones ? tombstones.references : null}),
+    wishlist: mergeWishlist("wishlist"),
+    armory: mergeRecordRows(base.armory ?? [], incoming.armory ?? [], {preserveLocalPhotos, tombstones: respectTombstones ? tombstones.armory : null}),
+    weaponWishlist: mergeWishlist("weaponWishlist"),
+    unreadable: [...unreadable.values()],
+    tombstones,
+  };
+}
+
+function scheduleCloudPush(delay = 1500) {
+  if (!cloudMeta?.code || cloudStatus === "oversize") return;
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => {
+    cloudSyncTimer = null;
+    pushCloudNow({silent: true});
+  }, delay);
+}
+
+async function pushCloudNow({force = false, silent = false, baseRevisionOverride = null} = {}) {
+  if (!vault || !cloudMeta?.code) return false;
+  if (!vaultHydrated) {
+    scheduleCloudPush(300);
+    return false;
+  }
+  if (cloudSyncInFlight) return false;
+  const myGen = cloudBindGen;
+  const myCode = cloudMeta.code;
+  const sentLocalRev = currentLocalRev;
+  const snapshot = currentRecords();
+  const baseRevision = baseRevisionOverride != null ? baseRevisionOverride : (Number(cloudMeta.revision) || 0);
+
+  cloudSyncInFlight = true;
+  cloudStatus = "syncing";
+  cloudStatusDetail = "";
+  updateBackupReminder();
+  refreshCloudPanel();
+  let needsResync = false;
+  try {
+    const res = await vault.cloudPush(myCode, snapshot, baseRevision, force);
+    if (myGen !== cloudBindGen || cloudMeta?.code !== myCode) return false;
+    if (res.ok) {
+      cloudRetryAttempt = 0;
+      const stillDirty = currentLocalRev > sentLocalRev;
+      needsResync = stillDirty;
+      cloudMeta = {...cloudMeta, revision: res.revision, lastSyncedAt: Date.now(), pending: stillDirty};
+      await vault.saveCloudMeta(cloudMeta);
+      cloudStatus = stillDirty ? "pending" : "ok";
+      cloudConflictSnapshot = null;
+      markBackupSynced();
+      refreshCloudPanel();
+      if (!silent) flash("云端同步成功（版本 #" + res.revision + "）");
+      return true;
+    }
+    const remoteRec = res.remoteRecords ?? res.records;
+    const remoteRev = res.remoteRevision ?? res.revision;
+    if (res.status === 409 && remoteRec) {
+      cloudRetryAttempt = 0;
+      cloudStatus = "conflict";
+      cloudConflictSnapshot = {
+        remoteRevision: remoteRev,
+        remoteRecords: remoteRec,
+        remoteUpdatedAt: res.remoteUpdatedAt ?? res.updatedAt ?? null,
+      };
+      updateBackupReminder();
+      refreshCloudPanel();
+      if (!silent) flash("云端有更新版本，请在备份弹窗中选择合并方式。");
+      return false;
+    }
+    if (res.status === 413) {
+      cloudRetryAttempt = 0;
+      cloudMeta = {...cloudMeta, pending: false};
+      await vault.saveCloudMeta(cloudMeta);
+      cloudStatus = "oversize";
+      cloudStatusDetail = res.error || "文字存档超过 512 KB 云端上限，云备份未更新。";
+      updateBackupReminder();
+      refreshCloudPanel();
+      if (!silent) flash(cloudStatusDetail);
+      return false;
+    }
+    cloudMeta = {...cloudMeta, pending: true};
+    await vault.saveCloudMeta(cloudMeta);
+    cloudStatus = res.unavailable ? "pending" : "error";
+    cloudStatusDetail = res.error || "同步未完成";
+    updateBackupReminder();
+    refreshCloudPanel();
+    if (!silent) flash(cloudStatusDetail);
+    if ((res.unavailable || (res.status >= 500 && res.status < 600)) && cloudRetryAttempt < 3 && navigator.onLine !== false) {
+      const backoff = 5000 * (3 ** cloudRetryAttempt);
+      cloudRetryAttempt++;
+      scheduleCloudPush(backoff);
+    }
+    return false;
+  } finally {
+    cloudSyncInFlight = false;
+    if (needsResync && myGen === cloudBindGen && cloudMeta?.code === myCode) {
+      scheduleCloudPush(400);
+    }
+  }
+}
+
+async function enableCloudBackup(button) {
+  if (!vault) return;
+  const feedback = $("cloud-feedback");
+  if (button) button.disabled = true;
+  if (feedback) feedback.textContent = "正在生成恢复码并首次上传…";
+  const myGen = ++cloudBindGen;
+  const sentLocalRev = currentLocalRev;
+  try {
+    const code = vault.generateRecoveryCode();
+    const res = await vault.cloudPush(code, currentRecords(), 0, false);
+    if (myGen !== cloudBindGen) return;
+    if (!res.ok) {
+      if (feedback) feedback.textContent = res.error || "开启失败，请稍后重试。";
+      return;
+    }
+    const stillDirty = currentLocalRev > sentLocalRev;
+    cloudRetryAttempt = 0;
+    cloudMeta = {code, revision: res.revision, lastSyncedAt: Date.now(), pending: stillDirty};
+    await vault.saveCloudMeta(cloudMeta);
+    cloudStatus = stillDirty ? "pending" : "ok";
+    cloudConflictSnapshot = null;
+    markBackupSynced();
+    refreshCloudPanel();
+    flash("已开启云备份！请务必复制并保存你的恢复码。");
+    if (stillDirty) scheduleCloudPush(400);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function pullCloudWithCode(rawCode, mode = "merge") {
+  if (!vault) return;
+  const feedback = $("cloud-feedback") || $("backup-feedback");
+  const code = vault.normalizeCode(rawCode);
+  if (!vault.isValidCode(code)) {
+    const msg = "恢复码格式应为 NG-XXXX-XXXX-XXXX-XXXX（请核对是否完整复制）。";
+    if (feedback) feedback.textContent = msg;
+    else flash(msg);
+    return;
+  }
+  if (feedback) feedback.textContent = "正在连接云端拉取存档…";
+  const myGen = ++cloudBindGen;
+  const res = await vault.cloudPull(code);
+  if (myGen !== cloudBindGen) return;
+  if (!res.ok) {
+    const msg = res.error || "拉取失败，请检查恢复码是否正确。";
+    if (feedback) feedback.textContent = msg;
+    else flash(msg);
+    return;
+  }
+  const remote = normalizeRecords(res.records, true);
+  if (!remote) {
+    const msg = "云端存档格式无法识别，本机记录未改动。";
+    if (feedback) feedback.textContent = msg;
+    else flash(msg);
+    return;
+  }
+  // Compute final snapshot right before synchronous local commit using freshest local state
+  const localNow = recordStoreUnreadable ? emptyRecords : currentRecords();
+  const finalRecords = mode === "replace"
+    ? attachLocalPhotos(remote, localNow)
+    : mergeRecordSets(localNow, remote, {preserveLocalPhotos: true, respectTombstones: true});
+  if (!saveRecords(finalRecords, true, {allowRecover: true, skipCloudPush: true})) {
+    if (feedback) feedback.textContent = "本机写入失败，未能应用云端恢复。";
+    return;
+  }
+  const shouldPushBack = mode === "merge" && recordCount(localNow) > 0;
+  cloudRetryAttempt = 0;
+  cloudMeta = {code, revision: res.revision, lastSyncedAt: Date.now(), pending: shouldPushBack};
+  await vault.saveCloudMeta(cloudMeta);
+  cloudStatus = shouldPushBack ? "pending" : "ok";
+  cloudConflictSnapshot = null;
+  updateBackupReminder();
+  refreshCloudPanel();
+  flash("已从云端恢复：车库 " + finalRecords.garage.length + " 辆、枪械库 " + finalRecords.armory.length + " 把");
+  if (shouldPushBack) scheduleCloudPush(400);
+}
+
+async function resolveCloudConflict(strategy) {
+  if (!cloudMeta?.code || !cloudConflictSnapshot) return;
+  const snapshot = cloudConflictSnapshot;
+  const remote = normalizeRecords(snapshot.remoteRecords, true);
+  if (strategy === "push") {
+    await pushCloudNow({force: true, silent: false, baseRevisionOverride: snapshot.remoteRevision});
+    return;
+  }
+  if (!remote) return;
+  const localNow = currentRecords();
+  if (strategy === "pull") {
+    const replaced = attachLocalPhotos(remote, localNow);
+    if (!saveRecords(replaced, true, {allowRecover: true, skipCloudPush: true})) return;
+    cloudRetryAttempt = 0;
+    cloudMeta = {...cloudMeta, revision: snapshot.remoteRevision, lastSyncedAt: Date.now(), pending: false};
+    await vault.saveCloudMeta(cloudMeta);
+    cloudStatus = "ok";
+    cloudConflictSnapshot = null;
+    updateBackupReminder();
+    refreshCloudPanel();
+    flash("已用云端存档更新本机（保留了同车型/同枪械的本机截图）。");
+    return;
+  }
+  const merged = mergeRecordSets(localNow, remote, {preserveLocalPhotos: true, respectTombstones: true});
+  if (!saveRecords(merged, true, {allowRecover: true, skipCloudPush: true})) return;
+  cloudRetryAttempt = 0;
+  cloudMeta = {...cloudMeta, revision: snapshot.remoteRevision, pending: true};
+  await vault.saveCloudMeta(cloudMeta);
+  cloudConflictSnapshot = null;
+  await pushCloudNow({force: false, silent: false, baseRevisionOverride: snapshot.remoteRevision});
+}
+
+async function disconnectCloudBackup() {
+  if (!vault) return;
+  cloudBindGen++;
+  cloudRetryAttempt = 0;
+  clearTimeout(cloudSyncTimer);
+  cloudMeta = null;
+  cloudStatus = "";
+  cloudStatusDetail = "";
+  cloudConflictSnapshot = null;
+  await vault.saveCloudMeta(null);
+  updateBackupReminder();
+  refreshCloudPanel();
+  flash("已解绑本机云备份（原恢复码在云端仍保留，可随时重新恢复）。");
+}
+
+function copyRecoveryCode() {
+  if (!cloudMeta?.code) return;
+  const code = cloudMeta.code;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(code).then(() => {
+      flash("恢复码已复制，请粘贴到备忘录或微信收藏保存");
+    }).catch(() => {
+      flash("请手动长按上方恢复码复制：" + code);
+    });
+  } else {
+    flash("请手动长按上方恢复码复制：" + code);
+  }
 }
 
 async function exportBackup(button) {
   const feedback = $("backup-feedback");
-  const stored = readRecordsForUse();
+  const stored = recordStoreUnreadable ? null : currentRecords();
   if (!stored) {
     feedback.textContent = "无法读取完整的本机存档，未导出空备份。原始数据未改动。";
     return;
@@ -1841,8 +2473,15 @@ async function exportBackup(button) {
   button.disabled = true;
   feedback.textContent = "正在生成备份…";
   try {
-    const file = originals.size ? await localPhotos.backup(snapshot, originals) :
-      new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"});
+    let file;
+    let missingIds = [];
+    if (originals.size) {
+      const result = await localPhotos.backup(snapshot, originals, {allowMissing: true});
+      file = result instanceof Blob ? result : result.blob;
+      missingIds = result instanceof Blob ? [] : (result.missing ?? result.missingIds ?? []);
+    } else {
+      file = new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"});
+    }
     if (!feedback.isConnected) return;
     const url = URL.createObjectURL(file);
     const anchor = document.createElement("a");
@@ -1851,9 +2490,11 @@ async function exportBackup(button) {
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     markBackupSynced();
-    feedback.textContent = originals.size ? "备份文件已生成，包含原尺寸截图。" : "备份文件已生成。";
+    feedback.textContent = missingIds.length
+      ? "备份文件已生成（有 " + missingIds.length + " 张旧截图在本机缺失已跳过，所有文字记录已完整保留）。"
+      : originals.size ? "备份文件已生成，包含原尺寸截图。" : "备份文件已生成。";
   } catch {
-    feedback.textContent = "无法导出完整备份，截图原图可能没有载入。现有记录未改动。";
+    feedback.textContent = "无法导出完整备份，请重试或开启上方恢复码云备份。现有记录未改动。";
   } finally {
     button.disabled = false;
   }
@@ -1882,7 +2523,7 @@ async function importBackup(file) {
     for (const id of originalPhotoIds(imported)) {
       if (!unpacked.photos.has(id)) throw new Error("The backup is missing an original");
     }
-    const existing = currentRecords();
+    const existing = recordStoreUnreadable ? emptyRecords : currentRecords();
     for (const key of ["garage", "references", "armory"]) {
       const existingDates = new Map((existing[key] ?? []).map(row => [row.id, row.updated]));
       imported[key] = (imported[key] ?? []).filter(row => row.updated > (existingDates.get(row.id) ?? -1));
@@ -1894,22 +2535,9 @@ async function importBackup(file) {
     for (const row of recordsWithPhotos(imported)) {
       if (staged.has(row?.photo)) row.photo = staged.get(row.photo);
     }
-    const latest = currentRecords();
-    const unreadable = new Map();
-    for (const row of [...latest.unreadable, ...imported.unreadable]) {
-      unreadable.set(JSON.stringify(row), row);
-    }
-    const merged = {
-      version: 1,
-      garage: mergeRecords(latest.garage, imported.garage),
-      tips: mergeRecords(latest.tips, imported.tips),
-      references: mergeRecords(latest.references, imported.references),
-      wishlist: [...new Set([...latest.wishlist, ...imported.wishlist])],
-      armory: mergeRecords(latest.armory ?? [], imported.armory ?? []),
-      weaponWishlist: [...new Set([...(latest.weaponWishlist ?? []), ...(imported.weaponWishlist ?? [])])],
-      unreadable: [...unreadable.values()],
-    };
-    feedback.textContent = saveRecords(merged, true) ?
+    const latest = recordStoreUnreadable ? emptyRecords : currentRecords();
+    const merged = mergeRecordSets(latest, imported, {preserveLocalPhotos: false, respectTombstones: false});
+    feedback.textContent = saveRecords(merged, true, {allowRecover: true}) ?
       "已合并：车库 " + merged.garage.length + " 辆、车心愿单 " + merged.wishlist.length + " 辆、枪械库 " + merged.armory.length + " 把、枪心愿单 " + merged.weaponWishlist.length + " 把。" :
       "没有导入成功，原有记录未被替换。";
   } catch {
@@ -1968,7 +2596,26 @@ const actions = {
   "vehicle-filter": id => { vehicleCategory = id; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   "variant-filter": id => { variantFilter = id; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   "cinema-filter": () => { cinemaOnly = !cinemaOnly; fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
-  "garage-tab": id => { garageTab = id; pageLimit = batchSize; renderVehicles(); },
+  "garage-tab": id => {
+    garageTab = id;
+    vehicleCategory = "all";
+    variantFilter = "all";
+    cinemaOnly = false;
+    $("vehicle-search").value = "";
+    $("game-photo-filter").value = "all";
+    pageLimit = batchSize;
+    renderVehicles();
+  },
+  "vehicle-reset-filters": () => {
+    vehicleCategory = "all";
+    variantFilter = "all";
+    cinemaOnly = false;
+    $("vehicle-search").value = "";
+    $("game-photo-filter").value = "all";
+    $("collection-filter").value = "all";
+    pageLimit = batchSize;
+    renderVehicles();
+  },
   "vehicle-layout": id => { catalogueLayout = id; savePrefs(); renderVehicles(); },
   "catalog-all": () => { fullCatalog = true; pageLimit = batchSize; renderVehicles(); },
   more: () => { pageLimit += batchSize; renderVehicles(); },
@@ -1994,6 +2641,14 @@ const actions = {
   backup: () => backupDialog(),
   export: (_, button) => exportBackup(button),
   "import-pick": () => $("backup-input").click(),
+  "cloud-enable": (_, button) => enableCloudBackup(button),
+  "cloud-copy": () => copyRecoveryCode(),
+  "cloud-sync-now": () => pushCloudNow({force: false, silent: false}),
+  "cloud-pull-now": () => cloudMeta?.code && pullCloudWithCode(cloudMeta.code, "merge"),
+  "cloud-disconnect": () => disconnectCloudBackup(),
+  "cloud-resolve-merge": () => resolveCloudConflict("merge"),
+  "cloud-resolve-push": () => resolveCloudConflict("push"),
+  "cloud-resolve-pull": () => resolveCloudConflict("pull"),
   refresh: () => refreshCatalog(true),
   sources: () => dataSources(),
   close: () => dialog.close(),
@@ -2016,6 +2671,12 @@ document.addEventListener("click", event => {
 });
 
 document.addEventListener("submit", event => {
+  if (event.target.id === "cloud-restore-form") {
+    event.preventDefault();
+    const code = new FormData(event.target).get("code");
+    pullCloudWithCode(code, "merge");
+    return;
+  }
   if (event.target.id === "armory-form") {
     event.preventDefault();
     window.NG_WEAPONS_UI?.saveArmoryForm(event.target);
@@ -2070,19 +2731,44 @@ document.addEventListener("error", showImageStatus, true);
 
 function hashView() {
   const name = location.hash.slice(1);
+  if (name === "workspace") return view || "catalog";
   return ["garage", "weapons", "armory"].includes(name) ? name : "catalog";
 }
 
 window.addEventListener("popstate", () => useView(hashView()));
 window.addEventListener("hashchange", () => useView(hashView()));
+window.addEventListener("pageshow", () => hydrateVault(true));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    hydrateVault(true);
+  } else if (cloudMeta?.code && cloudMeta.pending && cloudSyncTimer) {
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = null;
+    pushCloudNow({silent: true});
+  }
+});
+window.addEventListener("online", () => {
+  if (cloudMeta?.code && cloudMeta.pending && cloudStatus !== "oversize") {
+    cloudRetryAttempt = 0;
+    scheduleCloudPush(400);
+  }
+});
 window.addEventListener("storage", event => {
-  if (event.key === recordsKey || event.key === null) {
-    records = readRecordsForUse() ?? records;
-    for (const id of comparison) if (!recordFor(id)) comparison.delete(id);
-    renderVehicles();
-    window.NG_WEAPONS_UI?.render();
-    refreshPersonalPreviews();
-    updateBackupReminder();
+  if (event.key === null) {
+    hydrateVault(true);
+    return;
+  }
+  if (event.key === recordsKey && event.newValue != null) {
+    const fresh = readRecordsForUse();
+    if (fresh) {
+      records = fresh;
+      currentLocalRev = Math.max(currentLocalRev, Number(readStorage(revKey)) || Date.now());
+      for (const id of comparison) if (!recordFor(id)) comparison.delete(id);
+      renderVehicles();
+      window.NG_WEAPONS_UI?.render();
+      refreshPersonalPreviews();
+      updateBackupReminder();
+    }
   }
 });
 
@@ -2125,3 +2811,4 @@ useCatalog();
 useView(hashView());
 refreshPersonalPreviews();
 updateBackupReminder();
+hydrateVault(false);

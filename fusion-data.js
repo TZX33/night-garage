@@ -1,10 +1,6 @@
-// 融合版审核数据补丁（v2）：
-// 1. 补全 117 款缺失的中文现实原型 + 清洗修复 51 款上游脏原型（英文品牌双写/缺中文/宝马误标奥迪等）
-// 2. 统一收录跨源争议字段（disputes），未确认前标「待核」且退出排序
-// 3. 收录更高画质的正面基础款实机封面（covers）与常见社区旧译别名（aliases）
+// 融合版审核数据补丁（v3）：原型清洗 + 争议标注 + 干净棚拍封面 + 原厂外观变体层 + 检索别名
 window.GARAGE_FUSION_PATCH = {
-  // 覆盖上游含双写英文/缺失中文/误识别的 51 条脏 prototypeZh，优先于 supplement.prototypeZh
-  prototypeZhOverrides: {
+  "prototypeZhOverrides": {
     "vapid-dominator-buggy-67": "1967 款福特野马 Mustang 沙丘越野车",
     "albany-cavalcade-xl": "凯迪拉克凯雷德 Escalade-V",
     "albany-v-str": "凯迪拉克 CTS-V",
@@ -57,9 +53,7 @@ window.GARAGE_FUSION_PATCH = {
     "vapid-stanier-55": "1955 款福特维多利亚皇冠 / Fairlane",
     "grotti-cheetah-95": "法拉利特斯塔罗萨 Testarossa、法拉利 F512 M"
   },
-
-  // 补全此前缺失的 117 款中文现实原型
-  prototypeZh: {
+  "prototypeZh": {
     "vapid-golfer-32": "1932 款福特 Roadster（高尔夫球车借用造型）",
     "albany-hermes-50": "水星 Eight（1949）",
     "declasse-bobcat-500-55": "雪佛兰 Task Force 3100 皮卡（1955–1956）",
@@ -178,68 +172,600 @@ window.GARAGE_FUSION_PATCH = {
     "hauners-ridgway": "雪佛兰 T17E1 猎鹿犬装甲侦察车",
     "mtl-pumper": "皮尔斯 Pierce Arrow XT / Velocity 泵浦消防车"
   },
-
-  // 经审核的跨源分歧字段：未获游戏内同版本基础款实证前标「待核」并退出对应维度排序
-  disputes: {
+  "disputes": {
     "progen-emerus": {
-      cargo: {
-        note: "GTABase 当前车型对照记为 0 格，旧车库引用快照记为 2 格；未见同版本基础款扫描卡前标「待核」且不参与载物排序。",
-        url: "https://www.gtabase.com/gta-6/vehicles/comparison/?vehicle1=emerus&vehicle2=truffade-thrax",
-        label: "GTABase 车型对照"
+      "cargo": {
+        "note": "GTABase 当前车型对照记为 0 格，旧车库引用快照记为 2 格；未见同版本基础款扫描卡前标「待核」且不参与载物排序。",
+        "url": "https://www.gtabase.com/gta-6/vehicles/comparison/?vehicle1=emerus&vehicle2=truffade-thrax",
+        "label": "GTABase 车型对照"
       }
     },
     "bravado-bison": {
-      seats: {
-        note: "GTA Town 记 6 座，GTABase 与另两份规格参照记 4 座；基础款座位数标「待核」且不参与座位排序。",
-        url: "https://www.gtabase.com/gta-6/vehicles/bison",
-        label: "GTABase · 4 座参考"
+      "seats": {
+        "note": "GTA Town 记 6 座，GTABase 与另两份规格参照记 4 座；基础款座位数标「待核」且不参与座位排序。",
+        "url": "https://www.gtabase.com/gta-6/vehicles/bison",
+        "label": "GTABase · 4 座参考"
       }
     },
     "sirius-transgressor-67": {
-      offroad: {
-        note: "越野操控评分跨源分歧：GTA Town 记为 3.1，GTABase 记为 4.3；实机确认前标「待核」且不参与越野操控排序。",
-        url: "https://www.gtabase.com/vehicles/gta-6/sirius",
-        label: "GTABase · 4.3 参考"
+      "offroad": {
+        "note": "越野操控评分跨源分歧：GTA Town 记为 3.1，GTABase 记为 4.3；实机确认前标「待核」且不参与越野操控排序。",
+        "url": "https://www.gtabase.com/vehicles/gta-6/sirius",
+        "label": "GTABase · 4.3 参考"
       }
     }
   },
-
-  // 更高清晰度的实机正面基础款首选封面（本地独立优化托管）
-  covers: {
+  "covers": {
     "albany-primo": {
-      thumb: "assets/reviewed/albany-primo-thumb.jpg",
-      full: "assets/reviewed/albany-primo.jpg",
-      original: "https://gta.wiki/images/Primo-GTAVI-FrontQuarter.png?bb119",
-      source: "https://gta.wiki/w/File:Primo-GTAVI-FrontQuarter.png",
-      kind: "GTA Wiki Capture",
-      width: 1920,
-      height: 1080
+      "thumb": "assets/reviewed/albany-primo-thumb.jpg",
+      "full": "assets/reviewed/albany-primo.jpg",
+      "original": "https://gta.wiki/images/Primo-GTAVI-FrontQuarter.png?bb119",
+      "source": "https://gta.wiki/w/File:Primo-GTAVI-FrontQuarter.png",
+      "kind": "GTA Wiki Capture",
+      "width": 1920,
+      "height": 1080
     },
     "truffade-thrax": {
-      thumb: "assets/reviewed/truffade-thrax-thumb.jpg",
-      full: "assets/reviewed/truffade-thrax.jpg",
-      original: "https://gta.wiki/images/Thrax-GTAVI-FrontQuarter.jpeg?64e50",
-      source: "https://gta.wiki/w/File:Thrax-GTAVI-FrontQuarter.jpeg",
-      kind: "GTA Wiki Capture",
-      width: 3200,
-      height: 1800
+      "thumb": "assets/reviewed/truffade-thrax-thumb.jpg",
+      "full": "assets/reviewed/truffade-thrax.jpg",
+      "original": "https://gta.wiki/images/Thrax-GTAVI-FrontQuarter.jpeg?64e50",
+      "source": "https://gta.wiki/w/File:Thrax-GTAVI-FrontQuarter.jpeg",
+      "kind": "GTA Wiki Capture",
+      "width": 3200,
+      "height": 1800
+    },
+    "vapid-golfer-32": {
+      "thumb": "assets/studio-covers/vapid-golfer-32-v2.jpg",
+      "full": "assets/studio-covers/vapid-golfer-32-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/utility/golfer-32.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "vapid-hustler-32": {
+      "thumb": "assets/studio-covers/vapid-hustler-32-v2.jpg",
+      "full": "assets/studio-covers/vapid-hustler-32-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/coupes/hustler-32.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "albany-buccaneer-65": {
+      "thumb": "assets/studio-covers/albany-buccaneer-65-v2.jpg",
+      "full": "assets/studio-covers/albany-buccaneer-65-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/muscle/buccaneer-65.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "declasse-yosemite-67": {
+      "thumb": "assets/studio-covers/declasse-yosemite-67-v2.jpg",
+      "full": "assets/studio-covers/declasse-yosemite-67-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/muscle/yosemite-67.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "bravado-gauntlet-custom-69": {
+      "thumb": "assets/studio-covers/bravado-gauntlet-custom-69-v2.jpg",
+      "full": "assets/studio-covers/bravado-gauntlet-custom-69-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/muscle/gauntlet-custom-69.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "declasse-parkland-71": {
+      "thumb": "assets/studio-covers/declasse-parkland-71-v2.jpg",
+      "full": "assets/studio-covers/declasse-parkland-71-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/sedans/parkland-71.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "bf-injection-73": {
+      "thumb": "assets/studio-covers/bf-injection-73-v2.jpg",
+      "full": "assets/studio-covers/bf-injection-73-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/off-road/injection-73.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "albany-manana-77": {
+      "thumb": "assets/studio-covers/albany-manana-77-v2.jpg",
+      "full": "assets/studio-covers/albany-manana-77-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/muscle/manana-77.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "declasse-impaler-80": {
+      "thumb": "assets/studio-covers/declasse-impaler-80-v2.jpg",
+      "full": "assets/studio-covers/declasse-impaler-80-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/sedans/impaler-lx.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "canis-crawler-82": {
+      "thumb": "assets/studio-covers/canis-crawler-82-v2.jpg",
+      "full": "assets/studio-covers/canis-crawler-82-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/suvs/crawler-82.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "bottcher-020": {
+      "thumb": "assets/studio-covers/bottcher-020-v2.jpg",
+      "full": "assets/studio-covers/bottcher-020-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/planes/020.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "brute-ripley": {
+      "thumb": "assets/studio-covers/brute-ripley-v2.jpg",
+      "full": "assets/studio-covers/brute-ripley-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/utility/ripley.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "brute-taco-van": {
+      "thumb": "assets/studio-covers/brute-taco-van-v2.jpg",
+      "full": "assets/studio-covers/brute-taco-van-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/utility/taco-van.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "buckingham-supervolito": {
+      "thumb": "assets/studio-covers/buckingham-supervolito-v2.jpg",
+      "full": "assets/studio-covers/buckingham-supervolito-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/helicopters/buckingham-supervolito.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "buckingham-volatus": {
+      "thumb": "assets/studio-covers/buckingham-volatus-v2.jpg",
+      "full": "assets/studio-covers/buckingham-volatus-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/helicopters/buckingham-volatus.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "canis-mesa": {
+      "thumb": "assets/studio-covers/canis-mesa-v2.jpg",
+      "full": "assets/studio-covers/canis-mesa-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/suvs/canis-mesa.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "gallivanter-baller": {
+      "thumb": "assets/studio-covers/gallivanter-baller-v2.jpg",
+      "full": "assets/studio-covers/gallivanter-baller-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/suvs/baller.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "lapwing-mallard": {
+      "thumb": "assets/studio-covers/lapwing-mallard-v2.jpg",
+      "full": "assets/studio-covers/lapwing-mallard-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/planes/mallard.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "lapwing-nimbus": {
+      "thumb": "assets/studio-covers/lapwing-nimbus-v2.jpg",
+      "full": "assets/studio-covers/lapwing-nimbus-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/planes/nimbus.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "lapwing-streamer-216-c": {
+      "thumb": "assets/studio-covers/lapwing-streamer-216-c-v2.jpg",
+      "full": "assets/studio-covers/lapwing-streamer-216-c-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/planes/streamer-216-c.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "pegassi-vitello": {
+      "thumb": "assets/studio-covers/pegassi-vitello-v2.jpg",
+      "full": "assets/studio-covers/pegassi-vitello-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/super/vitello.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "principe-esskey": {
+      "thumb": "assets/studio-covers/principe-esskey-v2.jpg",
+      "full": "assets/studio-covers/principe-esskey-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/motorcycles/esskey.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "principe-lectro": {
+      "thumb": "assets/studio-covers/principe-lectro-v2.jpg",
+      "full": "assets/studio-covers/principe-lectro-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/motorcycles/principe-lectro.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "rugger-fortune": {
+      "thumb": "assets/studio-covers/rugger-fortune-v2.jpg",
+      "full": "assets/studio-covers/rugger-fortune-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/boats/fortune.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "rugger-hemming": {
+      "thumb": "assets/studio-covers/rugger-hemming-v2.jpg",
+      "full": "assets/studio-covers/rugger-hemming-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/boats/hemming.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "seashark-hydroblast": {
+      "thumb": "assets/studio-covers/seashark-hydroblast-v2.jpg",
+      "full": "assets/studio-covers/seashark-hydroblast-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/boats/hydroblast.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "seashark-sedna": {
+      "thumb": "assets/studio-covers/seashark-sedna-v2.jpg",
+      "full": "assets/studio-covers/seashark-sedna-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/boats/sedna.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "speeder-700-gt": {
+      "thumb": "assets/studio-covers/speeder-700-gt-v2.jpg",
+      "full": "assets/studio-covers/speeder-700-gt-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/boats/speeder-700-gt.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "stanley-furrow-tc-2350": {
+      "thumb": "assets/studio-covers/stanley-furrow-tc-2350-v2.jpg",
+      "full": "assets/studio-covers/stanley-furrow-tc-2350-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/industrial/furrow-tc-2350.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "vapid-dominator-asp": {
+      "thumb": "assets/studio-covers/vapid-dominator-asp-v2.jpg",
+      "full": "assets/studio-covers/vapid-dominator-asp-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/muscle/dominator-asp.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "walter-crusher": {
+      "thumb": "assets/studio-covers/walter-crusher-v2.jpg",
+      "full": "assets/studio-covers/walter-crusher-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/motorcycles/crusher.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "western-zombie-bobber": {
+      "thumb": "assets/studio-covers/western-zombie-bobber-v2.jpg",
+      "full": "assets/studio-covers/western-zombie-bobber-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/motorcycles/zombie-bobber.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "whiffler-bus": {
+      "thumb": "assets/studio-covers/whiffler-bus-v2.jpg",
+      "full": "assets/studio-covers/whiffler-bus-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/service/bus.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
+    },
+    "hauners-apc": {
+      "thumb": "assets/studio-covers/hauners-apc-v2.jpg",
+      "full": "assets/studio-covers/hauners-apc-v2.jpg",
+      "original": "https://www.gtabase.com/images/gta-6/vehicles/military/apc.jpg",
+      "source": "https://www.gtabase.com/gta-6/vehicles/",
+      "kind": "Studio Vehicle Render",
+      "credit": "GTABase",
+      "width": 832,
+      "height": 468
     }
   },
-
-  // 社区旧译 / 常见音译检索别名（界面仍严格显示官方简中，仅增强搜索命中）
-  aliases: {
-    "pegassi-vitello": ["维泰洛", "佩嘉西维泰洛", "維塔羅"],
-    "pegassi-tempesta": ["滕佩斯塔", "佩嘉西滕佩斯塔"],
-    "grotti-itali-rsx": ["意大利RSX", "古罗帝意大利RSX"],
-    "invetero-coquette-d10": ["科奎特D10", "科维特D10"],
-    "invetero-coquette-64": ["科奎特64", "科维特64"],
-    "invetero-coquette": ["科奎特", "科维特"],
-    "piccia-furia": ["狂怒", "大猫狂怒", "古罗帝狂怒"],
-    "annis-elegy-90": ["挽歌", "GTR", "GT-R", "战神"],
-    "pfister-comet-s2": ["彗星S2", "保时捷911"],
-    "pfister-comet-88": ["老彗星", "930"],
-    "karin-futo-85": ["AE86", "秋名山", "拓海"],
-    "benefactor-dubsta": ["大G", "奔驰G"],
-    "buckingham-windsor-drop": ["埃努斯温莎", "温莎敞篷"]
+  "aliases": {
+    "pegassi-vitello": [
+      "维泰洛",
+      "佩嘉西维泰洛",
+      "維塔羅"
+    ],
+    "pegassi-tempesta": [
+      "滕佩斯塔",
+      "佩嘉西滕佩斯塔"
+    ],
+    "grotti-itali-rsx": [
+      "意大利RSX",
+      "古罗帝意大利RSX"
+    ],
+    "invetero-coquette-d10": [
+      "科奎特D10",
+      "科维特D10"
+    ],
+    "invetero-coquette-64": [
+      "科奎特64",
+      "科维特64"
+    ],
+    "invetero-coquette": [
+      "科奎特",
+      "科维特"
+    ],
+    "piccia-furia": [
+      "狂怒",
+      "大猫狂怒",
+      "古罗帝狂怒"
+    ],
+    "annis-elegy-90": [
+      "挽歌",
+      "GTR",
+      "GT-R",
+      "战神"
+    ],
+    "pfister-comet-s2": [
+      "彗星S2",
+      "保时捷911"
+    ],
+    "pfister-comet-88": [
+      "老彗星",
+      "930"
+    ],
+    "karin-futo-85": [
+      "AE86",
+      "秋名山",
+      "拓海"
+    ],
+    "benefactor-dubsta": [
+      "大G",
+      "奔驰G"
+    ],
+    "buckingham-windsor-drop": [
+      "埃努斯温莎",
+      "温莎敞篷"
+    ],
+    "canis-mesa": [
+      "炎魔",
+      "岩魔",
+      "研磨",
+      "炎魔登山者",
+      "炎魔践踏者",
+      "牧马人",
+      "Mesa Mountaineer",
+      "Mesa Trekker"
+    ],
+    "vapid-caracara-4x4": [
+      "卡拉卡拉",
+      "猛禽",
+      "F150",
+      "卡拉卡拉经典条纹"
+    ],
+    "bravado-bison": [
+      "野牛",
+      "公羊",
+      "野牛豪华版",
+      "肮脏野牛"
+    ],
+    "declasse-granger": [
+      "农夫",
+      "萨博班",
+      "警用农夫"
+    ],
+    "bravado-buffalo-07": [
+      "猛牛",
+      "警用猛牛",
+      "道奇战马"
+    ]
+  },
+  "appearances": {
+    "canis-mesa": [
+      {
+        "id": "mesa-mountaineer-1",
+        "zh": "炎魔登山者 1",
+        "en": "Mesa Mountaineer 1",
+        "kind": "原厂涂装/外观套件",
+        "price": "$865"
+      },
+      {
+        "id": "mesa-mountaineer-2",
+        "zh": "炎魔登山者 2",
+        "en": "Mesa Mountaineer 2",
+        "kind": "原厂涂装/外观套件",
+        "price": "$865"
+      },
+      {
+        "id": "mesa-mountaineer-3",
+        "zh": "炎魔登山者 3",
+        "en": "Mesa Mountaineer 3",
+        "kind": "原厂涂装/外观套件",
+        "price": "$865"
+      },
+      {
+        "id": "mesa-trekker-1",
+        "zh": "炎魔践踏者 1",
+        "en": "Mesa Trekker 1",
+        "kind": "原厂涂装/外观套件",
+        "price": "$975"
+      },
+      {
+        "id": "mesa-trekker-2",
+        "zh": "炎魔践踏者 2",
+        "en": "Mesa Trekker 2",
+        "kind": "原厂涂装/外观套件",
+        "price": "$975"
+      },
+      {
+        "id": "mesa-trekker-3",
+        "zh": "炎魔践踏者 3",
+        "en": "Mesa Trekker 3",
+        "kind": "原厂涂装/外观套件",
+        "price": "$975"
+      }
+    ],
+    "bravado-bison": [
+      {
+        "id": "bison-deluxe-1",
+        "zh": "野牛豪华版 1",
+        "en": "Bison Deluxe 1",
+        "kind": "原厂涂装/外观套件"
+      },
+      {
+        "id": "bison-deluxe-2",
+        "zh": "野牛豪华版 2",
+        "en": "Bison Deluxe 2",
+        "kind": "原厂涂装/外观套件"
+      },
+      {
+        "id": "bison-deluxe-3",
+        "zh": "野牛豪华版 3",
+        "en": "Bison Deluxe 3",
+        "kind": "原厂涂装/外观套件"
+      },
+      {
+        "id": "dirty-bison-1",
+        "zh": "肮脏野牛 1",
+        "en": "Dirty Bison 1",
+        "kind": "做旧涂装外观"
+      },
+      {
+        "id": "dirty-bison-2",
+        "zh": "肮脏野牛 2",
+        "en": "Dirty Bison 2",
+        "kind": "做旧涂装外观"
+      }
+    ],
+    "vapid-caracara-4x4": [
+      {
+        "id": "caracara-classic-1",
+        "zh": "卡拉卡拉经典条纹 1–5",
+        "en": "Caracara Classic Stripes 1–5",
+        "kind": "原厂条纹涂装系列"
+      }
+    ],
+    "invetero-coquette": [
+      {
+        "id": "coquette-sig-1",
+        "zh": "艳妇招牌条纹 1–3",
+        "en": "Coquette Signature Stripes 1–3",
+        "kind": "原厂条纹涂装"
+      },
+      {
+        "id": "coquette-striker-1",
+        "zh": "艳妇突击者 1–3",
+        "en": "Coquette Striker 1–3",
+        "kind": "原厂外观套件"
+      }
+    ],
+    "karin-rebel-84": [
+      {
+        "id": "dirty-rebel-1",
+        "zh": "肮脏叛逆男女 1–3",
+        "en": "Dirty Rebel 1–3",
+        "kind": "做旧涂装外观"
+      }
+    ],
+    "pfister-comet-88": [
+      {
+        "id": "comet-flagship",
+        "zh": "陆上彗星旗舰条纹",
+        "en": "Comet Flagship Stripe",
+        "kind": "原厂条纹涂装"
+      },
+      {
+        "id": "comet-side",
+        "zh": "陆上彗星侧条纹",
+        "en": "Comet Side Stripe",
+        "kind": "原厂条纹涂装"
+      }
+    ]
   }
 };

@@ -1,6 +1,7 @@
 [build]
   publish = "dist"
   command = "npm run install:test-browser && npm run build"
+  functions = "netlify/functions"
 
 [build.environment]
   NODE_VERSION = "22"
