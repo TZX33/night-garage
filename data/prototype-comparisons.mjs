@@ -121,7 +121,39 @@ const sourced = [
   type, slug, era, relation, hook, hotspots, photo: commons(slug, ...photo),
 }));
 
-export const comparisonPlan = [...current, ...sourced].map(item => ({
-  ...item,
-  hotspots: item.hotspots.map(([part, label, note]) => ({part, label, note})),
-}));
+// Pairs verified from actual game/real photos to share a matching 3/4 camera direction default to interactive slider;
+// opposite-facing or different-angle shots default to side-by-side so users compare shapes honestly without distortion.
+const matchedSliderSlugs = new Set([
+  "bravado-buffalo-07",
+  "benefactor-xls",
+  "declasse-granger",
+  "bravado-youga-74",
+  "grotti-cheetah-95",
+  "bravado-buffalo-19",
+  "bravado-gauntlet-custom-69",
+  "declasse-mamba-gt-64",
+]);
+
+const displayPriority = [
+  "bravado-buffalo-07",
+  "benefactor-xls",
+  "declasse-granger",
+  "bravado-youga-74",
+  "grotti-cheetah-95",
+  "bravado-buffalo-19",
+  "bravado-gauntlet-custom-69",
+  "declasse-mamba-gt-64",
+];
+
+export const comparisonPlan = [...current, ...sourced]
+  .map(item => ({
+    ...item,
+    compareMode: matchedSliderSlugs.has(item.slug) ? "slider" : "side",
+    hotspots: item.hotspots.map(([part, label, note]) => ({part, label, note})),
+  }))
+  .sort((a, b) => {
+    const ai = displayPriority.indexOf(a.slug);
+    const bi = displayPriority.indexOf(b.slug);
+    if (ai !== -1 || bi !== -1) return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    return 0;
+  });

@@ -49,7 +49,7 @@ test("炎魔语音别名、六套原厂外观、厂牌和影视可互跳", async
   await search(page).fill("研磨");
   const mesa = page.locator('a.model-title[href="/vehicles/canis-mesa/"]');
   await expect(mesa).toHaveText("卡尼斯炎魔");
-  await expect(page.getByRole("link", {name: "6 套原厂外观"})).toBeVisible();
+  await expect(page.locator(".catalog-trim-note")).toHaveText("6 套原厂外观");
   await mesa.click();
   await expect(page).toHaveURL(origin + "/vehicles/canis-mesa/");
   await expect(page.getByRole("heading", {level: 1})).toHaveText("卡尼斯炎魔");
@@ -71,8 +71,9 @@ test("炎魔语音别名、六套原厂外观、厂牌和影视可互跳", async
   await expect(mesa).toBeVisible();
   await mesa.click();
   await page.getByRole("link", {name: "《侏罗纪公园》", exact: true}).click();
-  await expect(page.locator("#catalog-summary")).toContainText("侏罗纪公园");
-  await expect(mesa).toBeVisible();
+  await expect(page).toHaveURL(origin + "/culture/movies/jurassic-park/");
+  await expect(page.getByRole("heading", {level: 1})).toContainText("侏罗纪公园");
+  await expect(page.locator('a.model-title[href="/vehicles/canis-mesa/"]')).toBeVisible();
 });
 
 test("直开车辆和枪械详情、基础款和特别版双向链接、浏览器后退", async ({page}) => {
@@ -172,13 +173,18 @@ test("响应式卡片 WebP、点开原图字节与尺寸不变、原型图展开
   expect(chosen.sizes).toContain("550px");
   expect(chosen.w).toBeGreaterThan(0);
   expect(chosen.h).toBeGreaterThan(0);
+  // Clicking card image navigates directly to detail page (not raw lightbox)
   await row.locator(".card-art").click();
+  await expect(page).toHaveURL(origin + "/vehicles/canis-mesa/");
+  // On detail page, clicking main picture opens clean in-page zoom without "在新标签页打开原图"
+  await page.locator(".picture-link").click();
   const original = page.locator("img.original-image");
   const details = await original.evaluate(async img => {
     await img.decode();
     return [img.getAttribute("src"), img.naturalWidth, img.naturalHeight];
   });
   expect(details).toEqual(["/assets/studio-covers/canis-mesa-v2.jpg", 832, 468]);
+  await expect(page.getByRole("link", {name: "在新标签页打开原图"})).toHaveCount(0);
   const [source, copied] = await Promise.all([readFile(join(root, details[0])), readFile(join(dist, details[0]))]);
   expect(copied.equals(source)).toBe(true);
 
@@ -197,7 +203,12 @@ test("响应式卡片 WebP、点开原图字节与尺寸不变、原型图展开
 for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
   test(`${viewport.width}×${viewport.height} 三入口与详情无横向溢出，横幅只有一份`, async ({page}) => {
     await page.setViewportSize(viewport);
-    const urls = ["/", "/weapons/", "/culture/", "/vehicles/canis-mesa/", "/weapons/klose-k17/"];
+    const urls = [
+      "/", "/weapons/", "/culture/", "/culture/themes/", "/culture/themes/neon-miami/",
+      "/culture/compare/", "/culture/brands/", "/culture/brands/grotti/",
+      "/culture/movies/", "/culture/movies/john-wick/",
+      "/vehicles/canis-mesa/", "/weapons/klose-k17/",
+    ];
     for (const url of urls) {
       const images = [];
       const listener = req => { if (req.resourceType() === "image") images.push(req.url()); };

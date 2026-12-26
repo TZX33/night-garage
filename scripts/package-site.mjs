@@ -5,7 +5,11 @@ import {loadCatalog} from "./catalog-data.mjs";
 import {contentHash, buildImages, addPrototypeImages} from "./site-images.mjs";
 import {loadCulturePlan, buildCultureIndex} from "./culture-index.mjs";
 import {escapeHtml, detailPath} from "./catalog-shared.mjs";
-import {entryBody, detailBody, cultureBody, renderShell} from "./site-pages.mjs";
+import {
+  entryBody, detailBody, cultureHubBody, cultureThemesBody, cultureThemeDetailBody,
+  cultureCompareBody, cultureBrandsBody, cultureBrandDetailBody,
+  cultureMoviesBody, cultureMovieDetailBody, renderShell,
+} from "./site-pages.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "dist");
@@ -64,7 +68,6 @@ const shell = params => renderShell(template, {stylesheet, app, ...params});
 function indexRow(row, type) {
   const image = row.media;
   const movies = row.culture.movies.map(movie => movie.title);
-  const cover = row.photos.find(photo => photo.path);
   return {
     slug: row.slug, name: row.name, zh: row.zh, classLabel: row.classLabel, category: row.category,
     ...(row.listZh && {listZh: row.listZh, listEn: row.listEn}),
@@ -107,6 +110,9 @@ for (const type of types) {
 const culture = buildCultureIndex(data, culturePlan, images);
 const cultureIndexPath = await fingerprint("culture-index", "json", JSON.stringify(culture));
 const comparisonByKey = new Map(culture.comparisons.map(item => [item.type + "/" + item.slug, item]));
+const brandSlugByKey = new Map(culture.brands.map(brand => [brand.kind + "/" + brand.name, brand.slug]));
+const movieSlugByTitle = new Map(culture.movies.map(movie => [movie.title, movie.slug]));
+const lookups = {brandSlugByKey, movieSlugByTitle};
 
 const legacyRedirect = '<script>(() => { const p = {"#garage":"/","#catalog":"/","#armory":"/weapons/","#weapons":"/weapons/"}[location.hash]; if (p) { window.NIGHT_GARAGE_REDIRECT = true; location.replace(p + location.search); } })();</script>';
 for (const type of types) {
@@ -126,15 +132,56 @@ for (const type of types) {
     await output(detailPath(type, row.slug) + "index.html", shell({
       type, title: row.zh + (row.name === row.zh ? "" : " · " + row.name),
       description: [row.zh, row.classLabel, row.prototype].filter(Boolean).join(" · "),
-      socialImage: row.media?.[0], body: detailBody(type, row, family, indexPath, comp),
+      socialImage: row.media?.[0], body: detailBody(type, row, family, indexPath, comp, lookups),
     }));
   }
 }
 
+// Culture Hub + 4 Independent Channels + Detail Pages
 await output("culture/index.html", shell({
   type: "culture", title: "夜航文化志", socialImage: "/" + heroes.culture,
-  body: cultureBody(data, images.get(heroes.culture), cultureIndexPath, culture),
+  body: cultureHubBody(data, images.get(heroes.culture), cultureIndexPath, culture),
 }));
+await output("culture/themes/index.html", shell({
+  type: "culture", title: "专题故事 · 夜航文化志", socialImage: "/" + heroes.culture,
+  body: cultureThemesBody(culture, cultureIndexPath),
+}));
+for (const theme of culture.themes) {
+  await output(`culture/themes/${theme.id}/index.html`, shell({
+    type: "culture", title: `${theme.title} · 专题故事`, description: theme.lead,
+    socialImage: theme.cover?.original,
+    body: cultureThemeDetailBody(data, culture, theme, cultureIndexPath, movieSlugByTitle),
+  }));
+}
+await output("culture/compare/index.html", shell({
+  type: "culture", title: "游戏与现实 · 夜航文化志", socialImage: "/" + heroes.culture,
+  body: cultureCompareBody(data, culture, cultureIndexPath),
+}));
+await output("culture/brands/index.html", shell({
+  type: "culture", title: "厂牌彩蛋 · 夜航文化志", socialImage: "/" + heroes.culture,
+  body: cultureBrandsBody(culture, cultureIndexPath),
+}));
+for (const brand of culture.brands) {
+  await output(`culture/brands/${brand.slug}/index.html`, shell({
+    type: "culture", title: `${brand.name} · 厂牌彩蛋`, description: brand.note,
+    socialImage: brand.sampleMedia?.original || ("/" + heroes.culture),
+    body: cultureBrandDetailBody(data, culture, brand, cultureIndexPath),
+  }));
+}
+await output("culture/movies/index.html", shell({
+  type: "culture", title: "影视名场面 · 夜航文化志", socialImage: "/" + heroes.culture,
+  body: cultureMoviesBody(culture, cultureIndexPath),
+}));
+for (const movie of culture.movies) {
+  const displayTitle = movie.entryKind === "topic" ? movie.title : `《${movie.title}》`;
+  await output(`culture/movies/${movie.slug}/index.html`, shell({
+    type: "culture", title: `${displayTitle} · 影视名场面`,
+    description: `${displayTitle}关联 GTA VI ${movie.vehicleCount} 辆车与 ${movie.weaponCount} 件枪械道具考据。`,
+    socialImage: movie.cover?.original || ("/" + heroes.culture),
+    body: cultureMovieDetailBody(culture, movie, cultureIndexPath),
+  }));
+}
+
 await output("legacy-export/index.html", legacyHtml.replace("{{STYLESHEET}}", stylesheet).replace("{{EXPORT_SCRIPT}}", exportScript));
 await output("manifest.json", manifest);
 await output(".nojekyll", "");
@@ -163,4 +210,4 @@ if (blockedImages.some(path => originals.has(path))) throw new Error("公开图�
 console.log(`打包完成：${data.vehicles.length} 辆、${data.weapons.length} 件、${imageWidths.size} 组响应式图片；` +
   `无剧透断言通过（${data.spoilers.length} 个剧情条目、${data.unlockTexts.length} 条上游解锁原文未发布）。`);
 console.log(`文化志：${culture.comparisons.filter(item => item.status === "ready").length}/${culture.comparisons.length} 组现实图已本地化，` +
-  `${culture.themes.length} 个专题，${culture.brands.length} 个厂牌。`);
+  `${culture.themes.length} 个专题，${culture.brands.length} 个厂牌，${culture.movies.length} 部影视作品独立成页。`);

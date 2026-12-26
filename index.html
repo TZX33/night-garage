@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#111815">
+  <meta name="theme-color" content="#101613">
   <meta name="description" content="{{DESCRIPTION}}">
   <meta property="og:type" content="website">
   <meta property="og:title" content="{{TITLE}}">
@@ -19,21 +19,28 @@
 </head>
 <body>
   <a class="skip" href="#workspace">跳到主要内容</a>
-  <header class="top">
+  <header class="top" id="site-top">
     <div class="wrap top-inner">
-      <a class="brand" href="/" data-route>
-        <img src="/assets/icon.svg" width="42" height="42" alt="">
-        <span><strong>夜航车库</strong><small>GTA VI 无剧透伴玩手册</small></span>
+      <a class="brand" href="/" data-route aria-label="夜航车库首页">
+        <img src="/assets/icon.svg" width="36" height="36" alt="">
+        <span class="brand-text">
+          <strong class="brand-full">夜航车库</strong>
+          <strong class="brand-short" aria-hidden="true">夜航</strong>
+          <small class="top-brand-sub">GTA VI 无剧透伴玩手册</small>
+        </span>
       </a>
       <nav class="nav" aria-label="主导航">
         <a href="/" data-route{{VEHICLE_CURRENT}}>查车</a>
         <a href="/weapons/" data-route{{WEAPON_CURRENT}}>枪械道具</a>
-        <a href="/culture/" data-route{{CULTURE_CURRENT}}>夜航文化志</a>
+        <a href="/culture/" data-route{{CULTURE_CURRENT}}><span class="nav-prefix">夜航</span>文化志</a>
       </nav>
     </div>
   </header>
   {{MAIN}}
-  <footer class="wrap site-foot"><span>夜航车库 · 非官方伴玩手册</span><span>不剧透、不破衡</span></footer>
+  <footer class="wrap site-foot"><span>夜航车库 · GTA VI 无剧透伴玩手册</span><span>非官方资料站 · 不剧透、不破衡</span></footer>
+  <button type="button" id="back-to-top" class="back-to-top" data-action="back-to-top" aria-label="返回顶部" hidden>
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+  </button>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-frame">
       <header class="dialog-head"><h2 id="dialog-title"></h2><button class="btn icon-btn" data-action="close" aria-label="关闭">×</button></header>

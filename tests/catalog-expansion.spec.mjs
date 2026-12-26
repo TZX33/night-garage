@@ -89,7 +89,10 @@ test("独立文化索引完整引用公开条目，已入库才提供可访问�
     expect(Object.values(hooks).every(row => row.hook.length <= 16)).toBe(true);
   }
   expect(culture.comparisons).toHaveLength(24);
-  expect(culture.comparisons.filter(row => row.status === "ready").length).toBeGreaterThanOrEqual(9);
+  const readyComparisons = culture.comparisons.filter(row => row.status === "ready");
+  expect(readyComparisons).toHaveLength(21);
+  expect(readyComparisons.filter(row => row.compareMode === "slider")).toHaveLength(8);
+  expect(readyComparisons.filter(row => row.compareMode === "side")).toHaveLength(13);
   const localFiles = async media => {
     for (const name of [media.original, ...media.variants.map(it => it.url)]) {
       expect((await stat(join(dist, name))).size).toBeGreaterThan(0);
@@ -156,30 +159,50 @@ test("上游增量审阅报告隔离身份与字段变化，并排除剧透和�
   expect(legacy.vehicles.changes).toEqual([]);
 });
 
-test("新版夜航文化志展馆互动（主题海报、拉杆对照、锚点、铭牌墙）、详情页滑杆与底部对比托盘正常", async ({page}) => {
+test("新版夜航文化志独立四栏、拉杆/并排对照、厂牌与影视内页、详情页滑杆与底部对比托盘正常", async ({page}) => {
+  // Culture Hub has 4 top-level cards (no giant wall)
   await page.goto(origin + "/culture/");
-  await expect(page.locator(".theme-poster")).toHaveCount(4);
-  await page.locator('.theme-poster[data-id="jdm-street"]').click();
-  await expect(page.locator('[data-theme-panel="jdm-street"]')).toBeVisible();
-  await expect(page.locator('[data-theme-panel="neon-miami"]')).toBeHidden();
+  await expect(page.locator(".hub-card")).toHaveCount(4);
 
-  // Interactive Before/After slider preset & hotspot switching
+  // Channel 1: Themes -> dedicated story page
+  await page.locator('.hub-card[href="/culture/themes/"]').click();
+  await expect(page).toHaveURL(origin + "/culture/themes/");
+  await expect(page.locator(".theme-story-card")).toHaveCount(4);
+  await page.locator('.theme-story-card[href="/culture/themes/jdm-street/"]').click();
+  await expect(page).toHaveURL(origin + "/culture/themes/jdm-street/");
+  await expect(page.locator(".exhibit-card")).toHaveCount(7);
+
+  // Channel 2: Game & Reality -> matched-angle slider & hotspot switching + side-by-side mode
+  await page.goto(origin + "/culture/compare/");
   const firstSlider = page.locator(".slider-panel:not([hidden]) [data-ba-slider]");
   await expect(firstSlider).toBeVisible();
+  await expect(firstSlider).toHaveAttribute("data-compare-mode", "slider");
   await firstSlider.locator('[data-action="ba-preset"][data-val="0"]').click();
   expect(await firstSlider.evaluate(node => node.style.getPropertyValue("--split"))).toBe("0%");
   await firstSlider.locator('[data-action="hotspot-select"][data-idx="1"]').click();
   await expect(firstSlider.locator('[data-hotspot-note="1"]')).toBeVisible();
+  await firstSlider.locator('[data-action="ba-layout"][data-mode="side"]').click();
+  await expect(firstSlider.locator(".ba-side-grid")).toBeVisible();
 
-  // Visual Brand Wall filtering
-  const totalBrands = await page.locator("#brand-wall .brand-tile").count();
-  expect(totalBrands).toBeGreaterThanOrEqual(90);
-  await page.locator('[data-action="brand-kind"][data-id="weapons"]').click();
-  const visibleWeaponBrands = await page.locator("#brand-wall .brand-tile:not([hidden])").count();
-  expect(visibleWeaponBrands).toBeGreaterThanOrEqual(20);
-  expect(visibleWeaponBrands).toBeLessThan(totalBrands);
+  // Channel 3: Brands -> paginated + searchable + stays inside Culture
+  await page.goto(origin + "/culture/brands/");
+  await expect(page.locator("#brand-wall .brand-tile:not([hidden])")).toHaveCount(18);
+  await page.locator("#brand-search").fill("Ferrari");
+  await expect(page.locator('#brand-wall .brand-tile[data-brand-slug="grotti"]')).toBeVisible();
+  await page.locator('#brand-wall .brand-tile[data-brand-slug="grotti"]').click();
+  await expect(page).toHaveURL(origin + "/culture/brands/grotti/");
+  await expect(page.locator(".exhibit-card").first()).toBeVisible();
 
-  // Detail page on-demand slider & glowing stat bars
+  // Channel 4: Movies -> deduplicated + stays inside Culture
+  await page.goto(origin + "/culture/movies/");
+  await page.locator("#movie-search").fill("疾速追杀");
+  await expect(page.locator("#movie-grid .movie-card:not([hidden])")).toHaveCount(1);
+  await page.locator('#movie-grid .movie-card[data-movie-slug="john-wick"]').click();
+  await expect(page).toHaveURL(origin + "/culture/movies/john-wick/");
+  await expect(page.locator("h2", {hasText: "关联车辆"})).toBeVisible();
+  await expect(page.locator("h2", {hasText: "关联枪械与道具"})).toBeVisible();
+
+  // Detail page on-demand compare & glowing stat bars
   await page.goto(origin + "/vehicles/karin-futo-85/");
   await expect(page.locator(".stat-bar").first()).toBeVisible();
   const barBox = await page.locator(".stat-bar span").first().boundingBox();
