@@ -1,8 +1,8 @@
 {
   "name": "夜航车库 · GTA VI 无剧透伴玩手册",
   "short_name": "夜航车库",
-  "description": "无剧透、不破衡的 GTA VI 查车与查枪图鉴、个人车库、个人枪械库与配件清单。",
-  "start_url": "./index.html",
+  "description": "不剧透、不破衡的 GTA VI 双语车辆、枪械资料与文化故事。",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#101613",
   "theme_color": "#111815",

@@ -8,14 +8,34 @@
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 
-/assets/*
-  Cache-Control: public, max-age=2592000, immutable
+/vehicles/*
+  Cache-Control: public, max-age=0, must-revalidate
 
-/*.js
-  Cache-Control: public, max-age=604800
+/weapons
+  Cache-Control: public, max-age=0, must-revalidate
 
-/*.css
-  Cache-Control: public, max-age=604800
+/weapons/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/culture
+  Cache-Control: public, max-age=0, must-revalidate
+
+/culture/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/legacy-export
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: noindex
+
+/legacy-export/*
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: noindex
 
 /manifest.json
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/static/*
+  Cache-Control: public, max-age=31536000, immutable

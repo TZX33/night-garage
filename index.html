@@ -4,137 +4,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111815">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="夜航车库 · GTA VI 无剧透伴玩手册：572 款载具与 211 件枪械图鉴、文化命名梗与影视同款、个人车库与枪械库。">
+  <meta name="description" content="{{DESCRIPTION}}">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="夜航车库 · GTA VI 无剧透伴玩手册">
-  <meta property="og:description" content="不剧透、不破衡的 GTA VI 查车与查枪图鉴：572 款载具、211 件枪械、厂牌梗与经典影视同款、个人车库与配件清单。">
-  <meta property="og:image" content="assets/night-garage.jpg">
+  <meta property="og:title" content="{{TITLE}}">
+  <meta property="og:description" content="{{DESCRIPTION}}">
+  {{OPEN_GRAPH_IMAGE}}
   <meta name="twitter:card" content="summary_large_image">
-  <title>夜航车库 · GTA VI 无剧透伴玩手册</title>
-  <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
-  <link rel="apple-touch-icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=20261215-v5">
-  <script defer src="catalog.js?v=20261215-v5"></script>
-  <script defer src="standout-catalog.js?v=20261215-v5"></script>
-  <script defer src="vehicle-references.js?v=20261215-v5"></script>
-  <script defer src="game-vehicle-evidence.js?v=20261215-v5"></script>
-  <script defer src="vehicle-source-supplement.js?v=20261215-v5"></script>
-  <script defer src="fusion-data.js?v=20261215-v5"></script>
-  <script defer src="game-covers.js?v=20261215-v5"></script>
-  <script defer src="weapons-catalog.js?v=20261215-v5"></script>
-  <script defer src="culture-lore.js?v=20261215-v5"></script>
-  <script defer src="local-photos.js?v=20261215-v5"></script>
-  <script defer src="storage-engine.js?v=20261215-v5"></script>
-  <script defer src="app.js?v=20261215-v5"></script>
-  <script defer src="weapons-ui.js?v=20261215-v5"></script>
+  <title>{{TITLE}}</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="{{STYLESHEET}}">
+  {{ENTRY_SCRIPT}}
+  <script type="module" src="{{APP}}"></script>
 </head>
 <body>
   <a class="skip" href="#workspace">跳到主要内容</a>
   <header class="top">
     <div class="wrap top-inner">
-      <a class="brand" href="#catalog">
-        <span class="brand-mark" data-icon="brand" aria-hidden="true"></span>
+      <a class="brand" href="/" data-route>
+        <img src="/assets/icon.svg" width="42" height="42" alt="">
         <span><strong>夜航车库</strong><small>GTA VI 无剧透伴玩手册</small></span>
       </a>
       <nav class="nav" aria-label="主导航">
-        <a href="#catalog"><span data-icon="catalog" aria-hidden="true"></span><span class="nav-label-full">查车</span><span class="nav-label-short">查车</span></a>
-        <a href="#garage"><span data-icon="garage" aria-hidden="true"></span><span class="nav-label-full">我的车库</span><span class="nav-label-short">车库</span></a>
-        <a href="#weapons"><span data-icon="weapon" aria-hidden="true"></span><span class="nav-label-full">查枪</span><span class="nav-label-short">查枪</span></a>
-        <a href="#armory"><span data-icon="armory" aria-hidden="true"></span><span class="nav-label-full">我的枪械库</span><span class="nav-label-short">枪库</span></a>
+        <a href="/" data-route{{VEHICLE_CURRENT}}>查车</a>
+        <a href="/weapons/" data-route{{WEAPON_CURRENT}}>查枪</a>
+        <a href="/culture/" data-route{{CULTURE_CURRENT}}>夜航文化志</a>
       </nav>
-      <button class="btn small top-backup" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>备份<span class="backup-extra">与恢复</span></button>
     </div>
   </header>
-
-  <main class="wrap">
-    <section id="hero" class="hero" aria-labelledby="hero-title">
-      <img id="hero-art" class="hero-art" src="assets/night-garage.jpg" alt="" fetchpriority="high">
-      <div class="hero-content">
-        <h1 id="hero-title">留住你的探索，只需记录下来</h1>
-      </div>
-    </section>
-
-    <div class="workspace" id="workspace">
-      <section id="vehicles-panel" class="panel vehicle-panel" aria-labelledby="vehicle-title">
-        <header class="panel-head">
-          <div class="panel-heading">
-            <span class="section-icon mint" data-icon="catalog" id="vehicle-icon" aria-hidden="true"></span>
-            <div><h2 id="vehicle-title">车辆图鉴</h2><p id="vehicle-subtitle">收录基础款与 Standout 特别版，不展示刷新地点或解锁路线。</p></div>
-          </div>
-          <button id="compare-open" class="btn small" data-action="compare-open" disabled><span data-icon="compare" aria-hidden="true"></span>对比 <span id="compare-count" class="counter">0</span></button>
-        </header>
-
-        <div id="garage-tabs-bar" class="garage-tabs-bar" hidden></div>
-
-        <div class="vehicle-controls">
-          <div class="vehicle-search-row">
-            <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索车型</span><input id="vehicle-search" type="search" placeholder="搜官中名、英文名、现实原型或电影名（如法拉利、迈阿密风云、头文字D）" maxlength="100"></label>
-            <label class="select"><span class="sr-only">车辆排序</span><select id="vehicle-sort"></select><span data-icon="chevron" aria-hidden="true"></span></label>
-            <button id="sort-direction" class="btn small sort-direction" data-action="sort-direction" aria-label="切换排序方向" title="切换排序方向">A–Z</button>
-          </div>
-          <div id="filters" class="filters" role="group" aria-label="车型分类"></div>
-          <div class="vehicle-view-controls">
-            <div id="view-toggles" class="filters" role="group" aria-label="图鉴显示方式与版本筛选"></div>
-            <div class="view-selects">
-              <label class="select media-filter"><span class="sr-only">收藏状态筛选</span><select id="collection-filter"><option value="all">不限收藏</option><option value="wish">仅看心愿单</option><option value="owned">仅看已入库</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
-              <label class="select media-filter"><span class="sr-only">游戏图片筛选</span><select id="game-photo-filter"><option value="all">不限图片</option><option value="base-full-hd">基础款整车高清</option><option value="full-hd">整车高清图</option><option value="hd">高清游戏图</option><option value="standout-img">有特别版独立图</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
-            </div>
-          </div>
-        </div>
-        <div id="vehicle-summary" class="list-summary"></div>
-        <div id="vehicle-list"></div>
-        <footer id="vehicle-footer" class="panel-footer"></footer>
-      </section>
-
-      <section id="weapons-panel" class="panel vehicle-panel" aria-labelledby="weapon-title" hidden>
-        <header class="panel-head">
-          <div class="panel-heading">
-            <span class="section-icon mint" data-icon="weapon" id="weapon-icon" aria-hidden="true"></span>
-            <div><h2 id="weapon-title">枪械图鉴</h2><p id="weapon-subtitle">收录常规基础武器与独特变体，默认隐藏剧情剧透枪与任务解锁文案。</p></div>
-          </div>
-          <button id="weapon-compare-open" class="btn small" data-action="weapon-compare-open" disabled><span data-icon="compare" aria-hidden="true"></span>对比 <span id="weapon-compare-count" class="counter">0</span></button>
-        </header>
-
-        <div id="armory-tabs-bar" class="garage-tabs-bar" hidden></div>
-
-        <div class="vehicle-controls">
-          <div class="vehicle-search-row">
-            <label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索武器</span><input id="weapon-search" type="search" placeholder="搜官中名、英文名、现实原型或电影名（如格洛克、盗火线、疾速追杀）" maxlength="100"></label>
-            <label class="select"><span class="sr-only">武器排序</span><select id="weapon-sort"></select><span data-icon="chevron" aria-hidden="true"></span></label>
-            <button id="weapon-sort-direction" class="btn small sort-direction" data-action="weapon-sort-direction" aria-label="切换排序方向" title="切换排序方向">A–Z</button>
-          </div>
-          <div id="weapon-filters" class="filters" role="group" aria-label="武器分类"></div>
-          <div class="vehicle-view-controls">
-            <div id="weapon-view-toggles" class="filters" role="group" aria-label="枪械显示方式与筛选"></div>
-            <div class="view-selects">
-              <label class="select media-filter"><span class="sr-only">枪械收藏筛选</span><select id="weapon-collection-filter"><option value="all">不限收藏</option><option value="wish">仅看心愿单</option><option value="owned">仅看已入库</option></select><span data-icon="chevron" aria-hidden="true"></span></label>
-            </div>
-          </div>
-        </div>
-        <div id="weapon-summary" class="list-summary"></div>
-        <div id="weapon-list"></div>
-        <footer id="weapon-footer" class="panel-footer"></footer>
-      </section>
-    </div>
-
-    <aside class="local-banner" id="storage-note">
-      <span class="local-icon" data-icon="lock" aria-hidden="true"></span>
-      <div><strong id="storage-title">你的记录会自动保存在当前浏览器</strong><p id="storage-desc">关闭页面不用备份。换浏览器、设备或网址，以及清除网站数据前，可导出备份。</p></div>
-      <button class="btn small" data-action="backup"><span data-icon="backup" aria-hidden="true"></span>管理备份</button>
-    </aside>
-    <footer class="site-foot"><span>夜航车库 · 非官方伴玩手册</span><span id="catalog-status"></span><button class="link-btn" data-action="sources">数据覆盖与来源</button><button class="link-btn" data-action="refresh"><span data-icon="refresh" aria-hidden="true"></span>更新基础数据（需外网）</button></footer>
-  </main>
-
+  {{MAIN}}
+  <footer class="wrap site-foot"><span>夜航车库 · 非官方伴玩手册</span><span>不剧透、不破衡</span></footer>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-frame">
-      <header class="dialog-head"><h2 id="dialog-title"></h2><button class="btn icon-btn" data-action="close" aria-label="关闭"><span data-icon="close" aria-hidden="true"></span></button></header>
+      <header class="dialog-head"><h2 id="dialog-title"></h2><button class="btn icon-btn" data-action="close" aria-label="关闭">×</button></header>
       <div id="dialog-body" class="dialog-body"></div>
     </div>
   </dialog>
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
-  <noscript><p class="no-js">请启用浏览器的 JavaScript，以使用查车、查枪和存档功能。</p></noscript>
 </body>
 </html>

@@ -1,8 +1,7 @@
-# 存档回归与发布
+# 图鉴、发布产物与旧档回归
 
-旧版读取存档时，只要一条记录格式异常就会丢弃整份快照，接下来的保存可能覆盖原始记录。修复后可读记录照常使用，异常条目保留在备份里，整份存档不可读时不覆盖。日常加车、加枪即自动保存，不需要在退出前备份。
-
-- 在本地运行：`npm ci`、`npm run install:test-browser`、`npm run test:storage`。
-- 两个固定测试备份来自修复前的版本，仅含隔离测试浏览器里创建的样例数据。不要用现版覆盖这些历史样本。
-- GitHub Actions 检查每次推送和 PR，主分支也必须通过测试才可部署旧 GitHub Pages 入口。Netlify 运行同一个 `npm run build`，存档测试通过后才生成 `dist`；失败不会替换线上版本。正常发布后可用响应头 `X-Night-Garage-Tested-Commit` 核对经过测试的提交。
-- 常规发布不要更换正式站域名、浏览器存储键、截图数据库或已有载具／武器 ID。必须改时应先做兼容迁移，并新增历史样本覆盖迁移前后。
+- 安装：`npm ci`、`npm run install:test-browser`。验证：`npm run build`，先生成 `dist/`，再对同一份发布产物运行 Playwright。
+- 仅预览：`npm run build:site`，然后运行 `python3 scripts/serve-phone.py`。同一局域网中的手机可用电脑的局域网地址和 8765 端口访问，而非手机自己的 localhost。
+- 首屏请求比较：`node scripts/measure-first-screen.mjs`。旧版用同一脚本传入旧版项目目录和 `--legacy`。脚本统计冷启动、不滚动、屏蔽外站时浏览器请求到的本地文件原始字节，不含 HTTP 协议开销或 CDN 压缩。
+- `/legacy-export/` 只读同源浏览器里的旧本地档与截图。历史样本是测试浏览器里创建的隔离数据，仅用于回归验证，不要用现版覆盖样本。
+- Netlify 的历史云备份函数不属于主站流程。测试用内存存储验证旧档仍可读取，不连接真实云端。Netlify 构建仍在 Node 22 下运行；正式发布后可用响应头 `X-Night-Garage-Tested-Commit` 核对经过测试的提交。

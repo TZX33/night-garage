@@ -1,24 +1,149 @@
-import {cp, mkdir, readdir, readFile, rm, writeFile} from "node:fs/promises";
-import {join} from "node:path";
+import {mkdir, readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {loadCatalog} from "./catalog-data.mjs";
+import {contentHash, buildImages} from "./site-images.mjs";
+import {escapeHtml, detailPath} from "./catalog-shared.mjs";
+import {entryBody, detailBody, cultureBody, renderShell} from "./site-pages.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "dist");
-const siteFiles = new Set(["index.html", "manifest.json", "_headers", ".nojekyll"]);
-const files = await readdir(root, {withFileTypes: true});
-
-await rm(dist, {recursive: true, force: true});
-await mkdir(dist);
-for (const file of files) {
-  if (file.isFile() && (siteFiles.has(file.name) || /\.(js|css)$/.test(file.name))) {
-    await cp(join(root, file.name), join(dist, file.name));
+const data = loadCatalog(root);
+const types = ["vehicles", "weapons"];
+const heroes = {
+  vehicles: "assets/night-garage.jpg",
+  weapons: "assets/hero-armory.jpg",
+  culture: "assets/game-stills/vapid-dominator-65-hd.jpg",
+};
+const cardWidths = [400, 640, 960];
+const coverWidths = [...cardWidths, 1440];
+const bannerWidths = [480, 760, 1024, 1440];
+const imageWidths = new Map(Object.values(heroes).map(path => [path, bannerWidths]));
+const originals = new Set(["assets/icon.svg", ...Object.values(heroes)]);
+for (const type of types) {
+  for (const row of data[type]) {
+    const cover = row.photos.find(photo => photo.path);
+    if (cover) imageWidths.set(cover.path, coverWidths);
+    for (const photo of row.photos) {
+      if (photo.path) originals.add(photo.path);
+    }
+    if (row.prototypePhoto?.path) originals.add(row.prototypePhoto.path);
   }
 }
-await cp(join(root, "assets"), join(dist, "assets"), {recursive: true});
 
-const commit = process.env.COMMIT_REF;
-if (process.env.NETLIFY === "true" && /^[0-9a-f]{40}$/.test(commit ?? "")) {
-  const headersPath = join(dist, "_headers");
-  const headers = await readFile(headersPath, "utf8");
-  await writeFile(headersPath, headers.replace(/^\/\*\n/m, "/*\n  X-Night-Garage-Tested-Commit: " + commit + "\n"));
+await rm(dist, {recursive: true, force: true});
+await mkdir(join(dist, "static"), {recursive: true});
+
+async function output(path, bytes) {
+  const target = join(dist, path);
+  await mkdir(dirname(target), {recursive: true});
+  await writeFile(target, bytes);
 }
+
+async function fingerprint(name, extension, body) {
+  const path = "/static/" + name + "." + contentHash(body) + "." + extension;
+  await output(path, body);
+  return path;
+}
+
+const read = path => readFile(join(root, path), "utf8");
+const [template, styles, shared, client, legacy, legacyHtml, manifest, rawHeaders] = await Promise.all([
+  read("index.html"), read("styles.css"), read("scripts/catalog-shared.mjs"), read("app.js"),
+  read("legacy-export.js"), read("legacy-export.html"), read("manifest.json"), read("_headers"),
+]);
+const stylesheet = await fingerprint("site", "css", styles);
+const sharedPath = await fingerprint("catalog-shared", "js", shared);
+const app = await fingerprint("app", "js", client.replace("./catalog-shared.mjs", sharedPath));
+const exportScript = await fingerprint("legacy-export", "js", legacy);
+const images = await buildImages(root, dist, imageWidths, originals);
+const shell = params => renderShell(template, {stylesheet, app, ...params});
+
+function indexRow(row, type) {
+  const image = row.media;
+  const movies = row.culture.movies.map(movie => movie.title);
+  return {
+    slug: row.slug, name: row.name, zh: row.zh, classLabel: row.classLabel, category: row.category,
+    brand: row.brand, ...(row.brandZh && {brandZh: row.brandZh}), ...(row.unique && {unique: true}),
+    ...(row.variant && {variant: row.variant}), ...(row.baseSlug && {baseSlug: row.baseSlug}),
+    ...(row.prototype && {prototype: row.prototype}), ...(movies.length && {movies}),
+    ...(row.saleValueLow != null && {saleValueLow: row.saleValueLow}),
+    ...(row.appearances?.length && {appearanceCount: row.appearances.length}),
+    ...(image && {media: [...image.slice(0, 3), image[3].slice(0, cardWidths.length)]}),
+    search: [...new Set([...row.aliases, ...(row.appearances ?? []).flatMap(item => [item.zh, item.en])])].join(" "),
+    ...(row.culture.brandNote && {cultureSearch: row.culture.brandNote.split(/[，。]/, 1)[0]}),
+    metrics: row.metrics, ...(Object.keys(row.prices ?? {}).length && {prices: row.prices}),
+    ...(type === "weapons" && Object.fromEntries([
+      ["slot", {sidearm: "副武器槽", longarm: "长枪槽", melee: "近战", throwable: "投掷"}[row.slot] || ""],
+      ["slotKey", row.slot], ...row.facts.filter(([label]) => label !== "携带槽位")
+        .map(([label, value]) => [label === "射击模式" ? "fireMode" : "caliber", value]),
+    ])),
+  };
+}
+
+function packIndex(rows) {
+  // Column names travel once; keep the per-row JSON limited to list, search and compare fields.
+  const columns = [...new Set(rows.flatMap(row => Object.keys(row)))];
+  const metrics = [...new Set(rows.flatMap(row => Object.keys(row.metrics)))];
+  return {
+    columns, metrics,
+    rows: rows.map(row => columns.map(key => key === "metrics" ? metrics.map(metric => row.metrics[metric] ?? null) : row[key] ?? null)),
+  };
+}
+
+const legacyRedirect = '<script>(() => { const p = {"#garage":"/","#catalog":"/","#armory":"/weapons/","#weapons":"/weapons/"}[location.hash]; if (p) { window.NIGHT_GARAGE_REDIRECT = true; location.replace(p + location.search); } })();</script>';
+for (const type of types) {
+  const rows = data[type];
+  for (const row of rows) {
+    const cover = row.photos.find(photo => photo.path);
+    row.media = cover ? images.get(cover.path) : null;
+  }
+  const indexPath = await fingerprint(type + "-index", "json", JSON.stringify(packIndex(rows.map(row => indexRow(row, type)))));
+  const art = images.get(heroes[type]);
+  const listing = type === "vehicles" ? "index.html" : "weapons/index.html";
+  await output(listing, shell({
+    type, title: type === "vehicles" ? "查车" : "查枪", socialImage: "/" + heroes[type],
+    body: entryBody(type, indexPath, rows.length, data.updated[type], art),
+    entryScript: type === "vehicles" ? legacyRedirect : "",
+  }));
+  for (const row of rows) {
+    const key = row.baseSlug || row.slug;
+    const family = rows.filter(entry => entry.slug === key || entry.baseSlug === key);
+    await output(detailPath(type, row.slug) + "index.html", shell({
+      type, title: row.zh + (row.name === row.zh ? "" : " · " + row.name),
+      description: [row.zh, row.classLabel, row.prototype].filter(Boolean).join(" · "),
+      socialImage: row.media?.[0], body: detailBody(type, row, family, indexPath),
+    }));
+  }
+}
+
+await output("culture/index.html", shell({
+  type: "culture", title: "夜航文化志", socialImage: "/" + heroes.culture,
+  body: cultureBody(data, images.get(heroes.culture)),
+}));
+await output("legacy-export/index.html", legacyHtml.replace("{{STYLESHEET}}", stylesheet).replace("{{EXPORT_SCRIPT}}", exportScript));
+await output("manifest.json", manifest);
+await output(".nojekyll", "");
+const commit = process.env.COMMIT_REF;
+const headers = process.env.NETLIFY === "true" && /^[0-9a-f]{40}$/.test(commit ?? "") ?
+  rawHeaders.replace(/^\/\*\n/m, "/*\n  X-Night-Garage-Tested-Commit: " + commit + "\n") : rawHeaders;
+await output("_headers", headers);
+
+// Check the actual publish tree, not just the in-memory filter.
+const files = await readdir(dist, {recursive: true, withFileTypes: true});
+const publicTextFiles = files.filter(file => file.isFile() && /\.(html|js|json)$/.test(file.name));
+const blockedSlugs = data.spoilers.map(row => row.slug);
+const blockedImages = data.spoilers.map(row => row.image).filter(path => blockedSlugs.some(slug => path === "assets/weapons/" + slug + ".webp"));
+const unlocks = [...new Set(data.unlockTexts)];
+const blockedWords = /unlockRaw|默认隐藏剧情|解锁路线|主线任务|剧情任务|坐标|固定刷新|固定位置|刷新点|刷新位置|白嫖点|必刷位置|地图左上|地图右下|地图右上|地图左下|车库密码/;
+for (const file of publicTextFiles) {
+  const body = await readFile(join(file.parentPath ?? file.path, file.name), "utf8");
+  const forbiddenSlug = blockedSlugs.find(slug => body.includes(slug));
+  const forbiddenUnlock = unlocks.find(value => body.includes(value) || body.includes(escapeHtml(value)) ||
+    body.includes(JSON.stringify(value).slice(1, -1)));
+  if (forbiddenSlug || forbiddenUnlock || blockedWords.test(body)) {
+    throw new Error("无剧透构建断言失败，公开产物含禁止字段或文本：" + file.name);
+  }
+}
+if (blockedImages.some(path => originals.has(path))) throw new Error("公开图像包含剧情武器专属图片");
+console.log(`打包完成：${data.vehicles.length} 辆、${data.weapons.length} 件、${imageWidths.size} 组响应式图片；` +
+  `无剧透断言通过（${data.spoilers.length} 个剧情条目、${data.unlockTexts.length} 条上游解锁原文未发布）。`);
