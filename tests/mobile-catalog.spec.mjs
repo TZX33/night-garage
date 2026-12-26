@@ -13,7 +13,7 @@ test("三大入口、旧 hash 退场，枪械和文化页不加载查车横幅",
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   await openCatalog(page, "/#garage");
   await expect(page).toHaveURL(origin + "/");
-  await expect(page.getByRole("navigation", {name: "主导航"}).getByRole("link")).toHaveText(["查车", "查枪", "夜航文化志"]);
+  await expect(page.getByRole("navigation", {name: "主导航"}).getByRole("link")).toHaveText(["查车", "枪械道具", "夜航文化志"]);
   expect(requests.filter(path => path.includes("-index."))).toEqual([expect.stringContaining("vehicles-index.")]);
   expect(requests).not.toContain("/storage-engine.js");
   expect(requests).not.toContain("/local-photos.js");
@@ -26,7 +26,7 @@ test("三大入口、旧 hash 退场，枪械和文化页不加载查车横幅",
   requests.length = 0;
   await page.goto(origin + "/#armory");
   await expect(page).toHaveURL(origin + "/weapons/");
-  await expect(page.getByRole("heading", {name: "枪械图鉴"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "枪械与道具图鉴"})).toBeVisible();
   await expect(page.locator(".catalog-row")).toHaveCount(20);
   await page.locator(".hero img").evaluate(img => img.decode());
   expect(requests).not.toContain(carHero);
@@ -121,9 +121,9 @@ for (const type of ["vehicles", "weapons"]) {
     await expect(dialog.locator('tr[data-same="true"]').first()).toBeVisible();
     await dialog.getByRole("button", {name: "关闭", exact: true}).click();
 
-    await navigate(page, type === "vehicles" ? "查枪" : "查车");
+    await navigate(page, type === "vehicles" ? "枪械道具" : "查车");
     await expect(page.getByRole("button", {name: names[type === "vehicles" ? "weapons" : "vehicles"]})).toBeDisabled();
-    await navigate(page, type === "vehicles" ? "查车" : "查枪");
+    await navigate(page, type === "vehicles" ? "查车" : "枪械道具");
     await expect(open).toContainText("4/4");
     await page.reload();
     await expect(open).toBeDisabled();
@@ -145,7 +145,7 @@ test("分类、双语与别名搜索、参数表与默认批量", async ({page})
   await page.locator("#catalog-sort").selectOption("speed");
   await expect(page.locator("#catalog-sort")).toHaveValue("speed");
 
-  await navigate(page, "查枪");
+  await navigate(page, "枪械道具");
   await expect(page.locator(".catalog-row")).toHaveCount(20);
   await page.getByRole("button", {name: "显示更多", exact: true}).click();
   await expect(page.locator(".catalog-row")).toHaveCount(40);
@@ -227,7 +227,7 @@ test("公开产物无剧透条目、解锁原文、原始脚本，静态文件�
   expect(data.spoilers).toHaveLength(18);
   expect(data.unlockTexts).toHaveLength(183);
   const files = await readdir(join(dist, "weapons"), {withFileTypes: true});
-  expect(files.filter(file => file.isDirectory())).toHaveLength(193);
+  expect(files.filter(file => file.isDirectory())).toHaveLength(data.weapons.length);
   for (const row of data.spoilers) {
     await expect(stat(join(dist, "weapons", row.slug))).rejects.toMatchObject({code: "ENOENT"});
   }
@@ -236,7 +236,7 @@ test("公开产物无剧透条目、解锁原文、原始脚本，静态文件�
   }
   const statics = await readdir(join(dist, "static"));
   const indexes = statics.filter(name => name.endsWith(".json"));
-  expect(indexes).toHaveLength(2);
+  expect(indexes).toHaveLength(3);
   for (const name of statics.filter(name => !name.endsWith(".webp")).concat(statics.find(name => name.endsWith(".webp")))) {
     const bytes = await readFile(join(dist, "static", name));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 20);

@@ -2,6 +2,19 @@ import {readFileSync, existsSync} from "node:fs";
 import {join} from "node:path";
 import {runInNewContext} from "node:vm";
 import {classes, ratingFields, labFields, coreComparison, weaponClasses, slotLabels} from "./catalog-shared.mjs";
+import {equipmentEntries, equipmentUpdated, equipmentUpdates} from "../data/equipment.mjs";
+import {reviewedBaseVehicles, vehicleEvidenceUpdates, vehicleSpecDisputes} from "../data/vehicle-review.mjs";
+
+const driveShaftListNames = {
+  "driveshaft-banshee": ["女妖", "Banshee"],
+  "driveshaft-journey": ["安旅者", "Journey"],
+  "driveshaft-hustler": ["赫斯勒", "Hustler"],
+  "driveshaft-sovereign": ["君主", "Sovereign"],
+  "driveshaft-marshall": ["马绍尔", "Marshall"],
+  "driveshaft-gauntlet": ["铁腕", "Gauntlet"],
+  "driveshaft-devanity": ["虚华", "Devanity"],
+  "driveshaft-youga": ["游侠", "Youga"],
+};
 
 const sourceNames = [
   "catalog", "standout-catalog", "vehicle-references", "game-vehicle-evidence",
@@ -87,7 +100,7 @@ export function loadCatalog(root) {
     }
 
     const ref = Object.hasOwn(referenceById, id) ? referenceById[id] : {};
-    const evidence = Object.hasOwn(gameEvidenceById, id) ? gameEvidenceById[id] : {};
+    const evidence = {...gameEvidenceById[id], ...vehicleEvidenceUpdates[id]};
     const supp = Object.hasOwn(supplementById, id) ? supplementById[id] : {};
     const guide = supp.garageGuide ?? {};
     const scan = supp.scanSpecs ?? {};
@@ -129,6 +142,7 @@ export function loadCatalog(root) {
       merged.registerFee = merged.prices.registerFee?.low ?? null;
       merged.saleValue = merged.prices.saleValue?.isRange ? merged.prices.saleValue.high : null;
       merged.saleValueLow = merged.prices.saleValue?.isRange ? merged.prices.saleValue.low : null;
+      merged.priceSamples = sample;
       for (const key of Object.keys(disputes)) merged[key] = null;
       return merged;
     }
@@ -220,12 +234,20 @@ export function loadCatalog(root) {
 
 
   const local = path => typeof path === "string" && path.startsWith("assets/") && existsSync(join(root, path));
-  const weaponRows = weaponBundle.entries.filter(row => !row.spoiler);
+  const baseWeapons = weaponBundle.entries.filter(row => !row.spoiler);
   const spoilers = weaponBundle.entries.filter(row => row.spoiler);
   const unlockTexts = weaponBundle.entries.map(row => row.unlockRaw).filter(Boolean);
-  if (spoilers.length !== 18 || unlockTexts.length !== 183 || weaponRows.length !== 193) {
+  if (spoilers.length !== 18 || unlockTexts.length !== 183 || baseWeapons.length !== 193) {
     throw new Error("上游枪械快照有变动，请先重审剧透标记和解锁原文，再更新公开构建基准。");
   }
+  const existingWeaponIds = new Set(weaponBundle.entries.map(row => row.slug));
+  for (const row of equipmentEntries) {
+    if (row.spoiler !== false || row.unlockRaw || existingWeaponIds.has(row.slug)) {
+      throw new Error("道具扩展含未审记录或重复 ID：" + row.slug);
+    }
+    existingWeaponIds.add(row.slug);
+  }
+  const weaponRows = [...baseWeapons.map(row => ({...row, ...equipmentUpdates[row.slug]})), ...equipmentEntries];
 
   // Confirmed links describe the real-world model on screen, never the fictional game asset.
   // Unreviewed associations stay at the lowest evidence level.
@@ -286,6 +308,11 @@ export function loadCatalog(root) {
       if (dispute) sources[key] = [dispute.url, dispute.label || "冲突证据"];
       else if (price?.source) sources[key] = [price.source, price.label];
       else if (key === "cargo" && row.cargo != null) sources[key] = cargoEvidence(row);
+      else if (key === "seats" && value != null) {
+        const fromScan = row.supp.scanSpecs?.seats != null;
+        sources[key] = fromScan ? [row.supp.scanSpecs.source, "游戏扫描卡转录"] :
+          [row.isStandout ? row.gtabase : row.url, row.isStandout ? "GTABase" : "GTA Town / 上游车型资料"];
+      }
       else if (key === "top_speed_mph" && value != null) sources[key] = [row.url, "GTA Town 实测"];
       else if (ratingFields.includes(key) && row.reviewedRatingsSource) sources[key] = [row.reviewedRatingsSource, "评分来源"];
       else if (key in labFields && row.supp.labSource) sources[key] = [row.supp.labSource, "实验室换算"];
@@ -297,22 +324,69 @@ export function loadCatalog(root) {
     const photo = row.ref.photo;
     const prototypePath = "assets/prototypes/" + row.slug + "-hd.jpg";
     const baseSlug = vehicles.has(row.baseSlug) ? row.baseSlug : "";
+    const [listZh, listEn] = driveShaftListNames[row.slug] ?? [];
+    const photos = galleryFor(row);
+    const registerFee = row.prices.registerFee;
+    const sale = row.prices.saleValue;
+    const registration = row.unregistrable === true ? "unregistrable" :
+      registerFee?.source && registerFee.label === "GTABase" ? "registrable" : "unknown";
+    const registrationSource = row.unregistrable === true ? row.evidence.gtabase : registerFee?.source;
+    const reviewed = reviewedBaseVehicles.has(row.slug) || row.unregistrable === true || Object.hasOwn(vehicleSpecDisputes, row.slug);
+    const facts = [];
+    if (reviewed || registration !== "unknown") facts.push(["可登记状态",
+      {unregistrable: "不可登记", registrable: "可登记", unknown: "待核"}[registration], registrationSource, "登记资料来源"]);
+    if (registration === "unregistrable") {
+      if (!registerFee) metrics.registerFee = "不适用";
+      if (!sale && row.isServiceVariant) metrics.saleValue = "未核实";
+    }
+    const differences = vehicleSpecDisputes[row.slug] ?? {};
+    for (const [field, conflict] of Object.entries(differences)) {
+      const original = row[field];
+      if (original == null || original === conflict.candidate) continue;
+      if (field === "seats") {
+        metrics.seats = "待核：" + original + " / " + conflict.candidate + " 座";
+        sources.seats = [conflict.url, "GTABase 对照"];
+      }
+      if (field === "drivetrain") facts.push(["驱动形式", "待核：" + original + " / " + conflict.candidate, conflict.url, "GTABase 对照"]);
+    }
+    if (!facts.some(([label]) => label === "驱动形式") && (row.drivetrain || reviewed)) {
+      const driveSource = row.isStandout ? row.gtabase : row.drivetrain && (
+        row.evidence.drivetrain === row.drivetrain ? row.evidence.gtabase : row.url);
+      facts.push(["驱动形式", row.drivetrain || "未核实", driveSource, "车型资料"]);
+    }
+    if (reviewed) {
+      for (const key of ["cargo", "seats", "registerFee", "saleValue"]) {
+        if (metrics[key] == null && !prices[key]) metrics[key] = "未核实";
+      }
+    }
+    if (sale) facts.push(["出售参考类型", sale.isRange ? "车况区间" : sale.isFixedStandout ? "特别版固定估值" : "单点参考", sale.source, sale.label]);
+    if (sale?.isRange && row.priceSamples?.sale != null) {
+      facts.push(["出售单点样本", "GTA$ " + row.priceSamples.sale.toLocaleString("zh-CN") + "（不替代区间）", row.priceSamples.source, "社区记录"]);
+    }
     return {
       slug: row.slug, name: row.name, zh: zh || row.name,
+      sourceClass: row.class, sourceType: row.type,
+      listZh, listEn, defaultRank: row.isStandout ? 3 : photos.some(photo => photo.path) ? (photos.some(photo => photo.path && photo.width >= 1280) ? 0 : 1) : 2,
       nameSource: row.supp.gameZhSource || row.supp.officialZhSource || row.supp.zhSource || row.ref.zhSource || row.supp.labSource,
       communityName: Boolean(zh && !row.supp.gameZh && !row.supp.officialZh),
       classLabel: classes[row.class][0], category: classes[row.class][1],
       brand: row.manufacturer || "", brandZh: "", unique: row.isStandout,
       variant: row.standoutSetZh || row.editionZh || "", baseSlug,
       prototype, prototypeLevel, prototypeSource: prototypeSource(row),
-      prototypePhoto: photo && local(prototypePath) ? {path: prototypePath, ...photo} : null,
+      prototypePhoto: photo && local(prototypePath) ? {
+        path: prototypePath, ...photo,
+        ...(row.slug === "bravado-bison" && {caption: "Dodge Ram 1500 Rumble Bee（车系造型参照）"}),
+      } : null,
       culture: cultureFor("vehicles", row.slug, baseSlug, row.manufacturer),
       aliases: [...row.aliases, row.supp.officialZh, row.supp.zh, row.supp.labZh, row.ref.zh, row.baseName, row.class].filter(Boolean),
       appearances: row.appearances.map(({id, zh, en, price}) => ({id, zh, en, price})),
-      metrics, prices, saleValueLow: row.saleValueLow, sources, photos: galleryFor(row),
+      metrics, prices, saleValueLow: row.saleValueLow, sources, photos,
       offsitePhoto: row.ref.offsiteHd?.url || row.supp.menuPhotoUrl,
       source: row.url, secondarySource: row.evidence.gtabase,
-      facts: row.drivetrain ? [["驱动形式", row.drivetrain]] : [],
+      facts, registration, registrationSource, drivetrain: differences.drivetrain ? null : row.drivetrain,
+      priceEvidence: {registerFee, saleValue: sale, saleSample: row.priceSamples?.sale != null ?
+        {value: row.priceSamples.sale, source: row.priceSamples.source} : null},
+      reviewed,
     };
   }
 
@@ -325,16 +399,26 @@ export function loadCatalog(root) {
       /style|based on|inspired|unknown|fictional|类似|风格|原型不明/i.test(prototype) ? "造型参照" : "对应型号";
     const metrics = Object.fromEntries(["damage", "accuracy", "range", "clipSize", "price"]
       .filter(key => typeof row[key] === "number").map(key => [key, row[key]]));
-    metrics.attCount = row.attachments?.length ?? 0;
+    const isProp = category === "equipment" || category === "melee";
+    if (row.attachments || isProp) metrics.attCount = isProp ? "不适用" : row.attachments.length;
+    if (isProp) for (const key of ["accuracy", "range", "clipSize"]) metrics[key] = "不适用";
     return {
       slug: row.slug, name: row.name, zh: row.nameZh || row.name, classLabel, category,
+      sourceClass: row.class,
       brand: row.manufacturer || "", brandZh: row.manufacturerZh || "", unique: row.isUnique,
-      baseSlug, prototype, prototypeLevel, prototypeSource: row.sourceUrl,
+      baseSlug, prototype, prototypeLevel, prototypeSource: row.reviewSource || row.sourceUrl,
       culture: cultureFor("weapons", row.slug, baseSlug, row.manufacturer),
       aliases: [row.class, row.baseName, row.caliber, row.fireMode].filter(Boolean),
-      slot: row.slot || "", facts: [["携带槽位", slotLabels[row.slot]], ["射击模式", row.fireMode], ["弹药口径", row.caliber]].filter(([, value]) => value),
+      slot: row.slot || "", itemValue: row.itemValue, facts: [
+        ["携带槽位", slotLabels[row.slot]], ["射击模式", row.fireMode], ["弹药口径", row.caliber],
+        ["图鉴说明", row.description, row.reviewSource || row.sourceUrl, "核验来源"],
+        ["100% 收集要求", row.required === false ? "不计入" : "", row.sourceUrl, "GTABase"],
+        ["物品清单参考", row.itemValue != null ? "GTA$ " + row.itemValue : "", row.valueSource, "物品清单"],
+      ].filter(([, value]) => value),
       attachments: row.attachments ?? [], metrics,
-      photos: local(row.image) ? [{path: row.image, label: row.imageFromBase ? "基础款外观参考" : "游戏展示图", source: row.sourceUrl}] : [],
+      sources: row.slug === "pocketblast-dsg" ? {clipSize: [row.reviewSource, "GTABase"]} : {},
+      imageStatus: row.imageStatus, secondarySource: row.reviewSource,
+      photos: local(row.image) ? [{path: row.image, baseFallback: Boolean(row.imageFromBase), label: row.imageFromBase ? "基础款外观参考" : "游戏展示图", source: row.sourceUrl}] : [],
       source: row.sourceUrl,
     };
   }
@@ -342,7 +426,7 @@ export function loadCatalog(root) {
   return {
     vehicles: [...vehicles.keys()].map(id => vehicleEntry(recordFor(id))),
     weapons: weaponRows.map(weaponEntry),
-    updated: {vehicles: [catalog.updated, standoutBundle.updated].sort().at(-1), weapons: weaponBundle.updated},
+    updated: {vehicles: [catalog.updated, standoutBundle.updated].sort().at(-1), weapons: [weaponBundle.updated, equipmentUpdated].sort().at(-1)},
     spoilers, unlockTexts,
   };
 }

@@ -63,7 +63,7 @@ const stats = {
 const tableFields = ["speed", "acceleration", "handling", "strength", "cargo"];
 const quickSortFields = ["speed", "acceleration", "handling", "offroad", "strength", "cargo", "saleValue", "registerFee"];
 const sortGroups = [
-  ["名称", [["nameZh", "车型名称（中文）"], ["nameEn", "英文原名（A–Z）"]]],
+  ["名称", [["default", "默认（基础款 / 视觉精选优先）"], ["nameZh", "车型名称（中文）"], ["nameEn", "英文原名（A–Z）"]]],
   ["游戏原生评分", ["speed", "acceleration", "handling", "offroad", "strength", "roadScore", "offroadScore"]],
   ["实用规格与价格", ["cargo", "saleValue", "registerFee", "seats", "weightKg", "fuelLiters", "gears"]],
   ["实验室换算与实测", ["estimatedKmh", "zeroToSixty", "quarterMile", "stoppingMeters", "turnRadius", "corneringG", "top_speed_mph"]],
@@ -89,6 +89,8 @@ const weaponClasses = {
   Launcher: ["发射器", "heavy"],
   Melee: ["近战武器", "melee"],
   Throwable: ["投掷物", "throwable"],
+  "Flare Gun": ["信号枪", "pistol"],
+  Equipment: ["道具·装备", "equipment"],
 };
 
 const weaponCategories = [
@@ -101,6 +103,7 @@ const weaponCategories = [
   ["heavy", "机枪·重武器"],
   ["melee", "近战"],
   ["throwable", "投掷"],
+  ["equipment", "道具·装备"],
 ];
 
 const slotLabels = {
@@ -189,11 +192,11 @@ const weaponMetrics = Object.fromEntries(Object.entries(metricDefs).map(([key, m
 const configs = {
   vehicles: {
     path: "/", noun: "辆", categories: Object.entries(categories), sorts: sortGroups,
-    metrics: vehicleMetrics, table: tableFields, quick: quickSortFields, defaultSort: "nameZh",
+    metrics: vehicleMetrics, table: tableFields, quick: quickSortFields, defaultSort: "default",
     standard: "基础款", unique: "特别版",
   },
   weapons: {
-    path: "/weapons/", noun: "把", categories: weaponCategories, sorts: weaponSortGroups,
+    path: "/weapons/", noun: "件", categories: weaponCategories, sorts: weaponSortGroups,
     metrics: weaponMetrics, table: quickKeys, quick: quickKeys, defaultSort: "default",
     standard: "常规款", unique: "独特变体",
   },

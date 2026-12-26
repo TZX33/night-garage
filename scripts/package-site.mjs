@@ -2,18 +2,20 @@ import {mkdir, readFile, readdir, rm, writeFile} from "node:fs/promises";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {loadCatalog} from "./catalog-data.mjs";
-import {contentHash, buildImages} from "./site-images.mjs";
+import {contentHash, buildImages, addPrototypeImages} from "./site-images.mjs";
+import {loadCulturePlan, buildCultureIndex} from "./culture-index.mjs";
 import {escapeHtml, detailPath} from "./catalog-shared.mjs";
 import {entryBody, detailBody, cultureBody, renderShell} from "./site-pages.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "dist");
 const data = loadCatalog(root);
+const culturePlan = loadCulturePlan(root, data);
 const types = ["vehicles", "weapons"];
 const heroes = {
   vehicles: "assets/night-garage.jpg",
   weapons: "assets/hero-armory.jpg",
-  culture: "assets/game-stills/vapid-dominator-65-hd.jpg",
+  culture: "assets/hero-culture.jpg",
 };
 const cardWidths = [400, 640, 960];
 const coverWidths = [...cardWidths, 1440];
@@ -30,6 +32,7 @@ for (const type of types) {
     if (row.prototypePhoto?.path) originals.add(row.prototypePhoto.path);
   }
 }
+addPrototypeImages(culturePlan.comparisons, imageWidths, originals);
 
 await rm(dist, {recursive: true, force: true});
 await mkdir(join(dist, "static"), {recursive: true});
@@ -61,11 +64,16 @@ const shell = params => renderShell(template, {stylesheet, app, ...params});
 function indexRow(row, type) {
   const image = row.media;
   const movies = row.culture.movies.map(movie => movie.title);
+  const cover = row.photos.find(photo => photo.path);
   return {
     slug: row.slug, name: row.name, zh: row.zh, classLabel: row.classLabel, category: row.category,
+    ...(row.listZh && {listZh: row.listZh, listEn: row.listEn}),
+    ...(row.defaultRank != null && {defaultRank: row.defaultRank}),
+    ...(row.imageStatus && {imageStatus: row.imageStatus}),
     brand: row.brand, ...(row.brandZh && {brandZh: row.brandZh}), ...(row.unique && {unique: true}),
     ...(row.variant && {variant: row.variant}), ...(row.baseSlug && {baseSlug: row.baseSlug}),
     ...(row.prototype && {prototype: row.prototype}), ...(movies.length && {movies}),
+    ...(culturePlan.entries[type]?.[row.slug]?.hookKind === "curated" && {hook: culturePlan.entries[type][row.slug].hook}),
     ...(row.saleValueLow != null && {saleValueLow: row.saleValueLow}),
     ...(row.appearances?.length && {appearanceCount: row.appearances.length}),
     ...(image && {media: [...image.slice(0, 3), image[3].slice(0, cardWidths.length)]}),
@@ -74,7 +82,7 @@ function indexRow(row, type) {
     metrics: row.metrics, ...(Object.keys(row.prices ?? {}).length && {prices: row.prices}),
     ...(type === "weapons" && Object.fromEntries([
       ["slot", {sidearm: "副武器槽", longarm: "长枪槽", melee: "近战", throwable: "投掷"}[row.slot] || ""],
-      ["slotKey", row.slot], ...row.facts.filter(([label]) => label !== "携带槽位")
+      ["slotKey", row.slot], ...row.facts.filter(([label]) => ["射击模式", "弹药口径"].includes(label))
         .map(([label, value]) => [label === "射击模式" ? "fireMode" : "caliber", value]),
     ])),
   };
@@ -90,35 +98,42 @@ function packIndex(rows) {
   };
 }
 
-const legacyRedirect = '<script>(() => { const p = {"#garage":"/","#catalog":"/","#armory":"/weapons/","#weapons":"/weapons/"}[location.hash]; if (p) { window.NIGHT_GARAGE_REDIRECT = true; location.replace(p + location.search); } })();</script>';
 for (const type of types) {
-  const rows = data[type];
-  for (const row of rows) {
+  for (const row of data[type]) {
     const cover = row.photos.find(photo => photo.path);
     row.media = cover ? images.get(cover.path) : null;
   }
+}
+const culture = buildCultureIndex(data, culturePlan, images);
+const cultureIndexPath = await fingerprint("culture-index", "json", JSON.stringify(culture));
+const comparisonByKey = new Map(culture.comparisons.map(item => [item.type + "/" + item.slug, item]));
+
+const legacyRedirect = '<script>(() => { const p = {"#garage":"/","#catalog":"/","#armory":"/weapons/","#weapons":"/weapons/"}[location.hash]; if (p) { window.NIGHT_GARAGE_REDIRECT = true; location.replace(p + location.search); } })();</script>';
+for (const type of types) {
+  const rows = data[type];
   const indexPath = await fingerprint(type + "-index", "json", JSON.stringify(packIndex(rows.map(row => indexRow(row, type)))));
   const art = images.get(heroes[type]);
   const listing = type === "vehicles" ? "index.html" : "weapons/index.html";
   await output(listing, shell({
-    type, title: type === "vehicles" ? "查车" : "查枪", socialImage: "/" + heroes[type],
+    type, title: type === "vehicles" ? "查车" : "枪械道具", socialImage: "/" + heroes[type],
     body: entryBody(type, indexPath, rows.length, data.updated[type], art),
     entryScript: type === "vehicles" ? legacyRedirect : "",
   }));
   for (const row of rows) {
     const key = row.baseSlug || row.slug;
     const family = rows.filter(entry => entry.slug === key || entry.baseSlug === key);
+    const comp = comparisonByKey.get(type + "/" + row.slug) ?? null;
     await output(detailPath(type, row.slug) + "index.html", shell({
       type, title: row.zh + (row.name === row.zh ? "" : " · " + row.name),
       description: [row.zh, row.classLabel, row.prototype].filter(Boolean).join(" · "),
-      socialImage: row.media?.[0], body: detailBody(type, row, family, indexPath),
+      socialImage: row.media?.[0], body: detailBody(type, row, family, indexPath, comp),
     }));
   }
 }
 
 await output("culture/index.html", shell({
   type: "culture", title: "夜航文化志", socialImage: "/" + heroes.culture,
-  body: cultureBody(data, images.get(heroes.culture)),
+  body: cultureBody(data, images.get(heroes.culture), cultureIndexPath, culture),
 }));
 await output("legacy-export/index.html", legacyHtml.replace("{{STYLESHEET}}", stylesheet).replace("{{EXPORT_SCRIPT}}", exportScript));
 await output("manifest.json", manifest);
@@ -147,3 +162,5 @@ for (const file of publicTextFiles) {
 if (blockedImages.some(path => originals.has(path))) throw new Error("公开图像包含剧情武器专属图片");
 console.log(`打包完成：${data.vehicles.length} 辆、${data.weapons.length} 件、${imageWidths.size} 组响应式图片；` +
   `无剧透断言通过（${data.spoilers.length} 个剧情条目、${data.unlockTexts.length} 条上游解锁原文未发布）。`);
+console.log(`文化志：${culture.comparisons.filter(item => item.status === "ready").length}/${culture.comparisons.length} 组现实图已本地化，` +
+  `${culture.themes.length} 个专题，${culture.brands.length} 个厂牌。`);

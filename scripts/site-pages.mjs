@@ -4,11 +4,12 @@ import {
 
 const pageInfo = {
   vehicles: ["查车", "每一辆车，都有来历", "车辆图鉴", "搜名称、现实原型或影视作品"],
-  weapons: ["查枪", "挑一把顺手的，其余交给夜晚", "枪械图鉴", "搜名称、现实原型或影视作品"],
-  culture: ["夜航文化志", "夜航文化志", "夜航文化志"],
+  weapons: ["枪械道具", "挑一件顺手的，其余交给夜晚", "枪械与道具图鉴", "搜名称、现实原型或影视作品"],
+  culture: ["夜航文化志", "夜色之外，现实回声", "夜航文化志"],
 };
 const siteTitle = "夜航车库 · GTA VI 无剧透伴玩手册";
-const overview = "不剧透、不破衡的 GTA VI 双语车辆、枪械资料与文化故事。";
+const overview = "不剧透、不破衡的 GTA VI 双语车辆、枪械道具资料与文化故事。";
+const barMetrics = new Set(["speed", "acceleration", "handling", "offroad", "strength", "damage", "accuracy", "range"]);
 
 function link(url, label) {
   return /^https:\/\//i.test(url ?? "") && label ?
@@ -27,6 +28,15 @@ function movieLinks(type, movies) {
 
 function brandLink(type, row) {
   return row.brand ? route(filterPath(type, "brand", row.brand), row.brandZh || row.brand) : "";
+}
+
+function publicImageMarkup(media, alt, sizes, priority = "lazy") {
+  if (!media?.variants?.length) return "";
+  const srcset = media.variants.map(v => v.url + " " + v.width + "w").join(", ");
+  const fallback = media.variants[Math.min(1, media.variants.length - 1)].url;
+  const attrs = priority === "high" ? ' fetchpriority="high"' : priority === "eager" ? "" : ' loading="lazy"';
+  return '<img src="' + e(fallback) + '" srcset="' + e(srcset) + '" sizes="' + e(sizes) + '" width="' +
+    media.width + '" height="' + media.height + '" alt="' + e(alt) + '" decoding="async"' + attrs + '>';
 }
 
 function banner(type, media) {
@@ -68,19 +78,73 @@ export function entryBody(type, dataPath, count, updated, art) {
   </main>`;
 }
 
-function pictureStage(type, row) {
-  if (!row.media) return '<div class="detail-no-photo">暂无可展示的游戏图</div>';
+function sliderMarkup(item, name, {sizes, compact = false} = {}) {
+  const reality = item.reality;
+  const imgSizes = sizes || "(max-width: 700px) calc(100vw - 44px), 860px";
+  const gameImg = publicImageMarkup(item.game, name + " 游戏实机画面", imgSizes, "eager");
+  const realImg = publicImageMarkup(reality.media, reality.caption || name + " 现实原型实拍", imgSizes, "eager");
+  const hotspotBtns = item.hotspots.map((point, idx) =>
+    '<button type="button" class="hotspot-pill" data-action="hotspot-select" data-idx="' + idx + '" aria-pressed="' + (idx === 0) + '">' +
+    '<span class="hotspot-part">' + e(point.part) + '</span>' + e(point.label) + '</button>'
+  ).join("");
+  const hotspotNotes = item.hotspots.map((point, idx) =>
+    '<p class="hotspot-note" data-hotspot-note="' + idx + '"' + (idx === 0 ? '' : ' hidden') + '>' + e(point.note) + '</p>'
+  ).join("");
+  const licence = link(reality.licenceUrl, reality.licence) || e(reality.licence);
+  return '<div class="compare-stage' + (compact ? ' is-compact' : '') + '" data-ba-slider style="--split:50%">' +
+    '<div class="ba-viewport">' +
+      '<div class="ba-layer ba-real">' + realImg + '<span class="ba-tag ba-tag-right">现实 · ' + e(reality.caption) + '</span></div>' +
+      '<div class="ba-layer ba-game">' + gameImg + '<span class="ba-tag ba-tag-left">游戏 · ' + e(name) + '</span></div>' +
+      '<div class="ba-divider" aria-hidden="true"><span class="ba-knob">⇄</span></div>' +
+      '<input class="ba-range" type="range" min="0" max="100" value="50" aria-label="拖动对比游戏画面与现实原型">' +
+    '</div>' +
+    '<div class="ba-bar">' +
+      '<div class="ba-presets" role="group" aria-label="快捷切换画面">' +
+        '<button type="button" class="chip" data-action="ba-preset" data-val="100">看游戏</button>' +
+        '<button type="button" class="chip" data-action="ba-preset" data-val="50" aria-pressed="true">对半</button>' +
+        '<button type="button" class="chip" data-action="ba-preset" data-val="0">看现实</button>' +
+      '</div>' +
+      '<span class="ba-meta">' + e(item.era) + ' · ' + e(item.relation) + '</span>' +
+    '</div>' +
+    '<div class="hotspot-box">' +
+      '<p class="ba-hook">' + e(item.hook) + '</p>' +
+      '<div class="hotspot-pills" role="group" aria-label="视觉辨识锚点">' + hotspotBtns + '</div>' +
+      hotspotNotes +
+    '</div>' +
+    '<p class="ba-credit">现实图：' + e(reality.credit) + ' · ' + licence + ' · ' + link(reality.url, "Commons 出处") +
+    ' · <a class="source" href="' + e(reality.media.original) + '" data-original data-name="' + e(reality.caption) +
+    '" data-width="' + reality.media.width + '" data-height="' + reality.media.height + '">查看现实原图</a>' +
+    (compact ? '' : ' · ' + route(detailPath(item.type, item.slug), "进入词条 →", "source")) + '</p>' +
+  '</div>';
+}
+
+function pictureStage(type, row, comparison) {
+  if (!row.media) return '<div class="detail-no-photo">' + e(row.imageStatus || "暂无可展示的游戏图") + '</div>';
   const [path, width, height] = row.media;
   const image = imageMarkup(row.media, row.zh + " 游戏展示图",
     "(max-width: 700px) calc(100vw - 54px), (max-width: 1280px) 52vw, 670px", "high");
   const photo = row.photos.find(item => item.path);
-  return '<figure class="detail-picture ' + (type === "weapons" ? 'weapon-art' : '') + '">' +
+  const gameFigure = '<figure class="detail-picture ' + (type === "weapons" ? 'weapon-art' : '') + '" data-stage-pane="game">' +
     '<a class="picture-link" href="' + e(path) + '" data-original data-width="' + width + '" data-height="' + height +
     '" data-name="' + e(row.zh) + '" aria-label="查看原始大图：' + e(row.zh) + '">' + image + '</a>' +
     '<figcaption>查看原始大图 · ' + width + ' × ' + height + ' · ' + e(photo.label) +
     (photo.credit ? ' · ' + e(photo.credit) : '') +
     ' ' + link(photo.source, "图片出处") + ' ' + link(photo.original, "上游原图") +
     ' ' + link(photo.creditUrl, "原视频") + ' ' + link(photo.licenceUrl, "图像许可") + '</figcaption></figure>';
+
+  if (!comparison || comparison.status !== "ready" || !comparison.reality?.media) {
+    return gameFigure;
+  }
+  return '<div class="detail-stage-wrap">' +
+    '<div class="stage-tabs" role="tablist" aria-label="切换视图">' +
+      '<button type="button" class="chip" role="tab" data-action="detail-stage" data-mode="game" aria-pressed="true">游戏实机</button>' +
+      '<button type="button" class="chip" role="tab" data-action="detail-stage" data-mode="compare" aria-pressed="false">⇄ 游戏与现实拉杆对照</button>' +
+    '</div>' +
+    gameFigure +
+    '<div data-stage-pane="compare" hidden><template data-compare-template>' +
+      sliderMarkup(comparison, row.zh, {sizes: "(max-width: 700px) calc(100vw - 54px), 670px", compact: true}) +
+    '</template></div>' +
+  '</div>';
 }
 
 function additionalPhotos(row) {
@@ -110,7 +174,7 @@ function trimDetail(row) {
     e(row.en) + '</span>' + (row.price ? '<small>游戏内外观价格 ' + e(row.price) + '</small>' : "") + '</article>';
 }
 
-export function detailBody(type, row, family, indexPath) {
+export function detailBody(type, row, family, indexPath, comparison = null) {
   const configuration = configs[type];
   const {culture, appearances = []} = row;
   const base = family.find(entry => entry.slug === row.baseSlug);
@@ -119,11 +183,14 @@ export function detailBody(type, row, family, indexPath) {
   const baseLabel = type === "vehicles" ? "基础款" : "常规款";
   const statRows = Object.entries(configuration.metrics).map(([key, metric]) => {
     const [url, source] = row.sources?.[key] ?? [];
+    const rawNum = row.metrics?.[key];
     const value = row.prices?.[key] || formatMetric(type, row, key);
-    return '<div><dt>' + e(metric.full) + '</dt><dd>' + e(value) + ' ' + link(url, source) + '</dd></div>';
+    const pct = barMetrics.has(key) && typeof rawNum === "number" ? Math.max(4, Math.min(100, Math.round(rawNum * 10))) : null;
+    const bar = pct != null ? '<div class="stat-bar" aria-hidden="true"><span style="width:' + pct + '%"></span></div>' : "";
+    return '<div' + (pct != null ? ' class="has-bar"' : '') + '><dt>' + e(metric.full) + '</dt><dd>' + e(value) + ' ' + link(url, source) + bar + '</dd></div>';
   }).join("");
-  const factRows = row.facts.map(([label, value]) =>
-    '<div><dt>' + e(label) + '</dt><dd>' + e(value) + '</dd></div>').join("");
+  const factRows = row.facts.map(([label, value, url, source]) =>
+    '<div><dt>' + e(label) + '</dt><dd>' + e(value) + ' ' + link(url, source) + '</dd></div>').join("");
 
   return `<main class="wrap detail-page" id="workspace" data-page="detail" data-kind="${type}" data-index="${indexPath}" data-slug="${e(row.slug)}">
     <div class="breadcrumbs">${route(configuration.path, "返回" + pageInfo[type][0])}${row.brand ? " / " + brandLink(type, row) : ""}</div>
@@ -137,7 +204,7 @@ export function detailBody(type, row, family, indexPath) {
         </div>
       </header>
       <div class="detail-intro">
-        <div class="detail-media">${pictureStage(type, row)}${additionalPhotos(row)}</div>
+        <div class="detail-media">${pictureStage(type, row, comparison)}${additionalPhotos(row)}</div>
         <div class="rapid-read">
           <section class="story-step"><h2>游戏里是什么</h2>
             <p>${brandLink(type, row)} ${e(row.classLabel)} · ${e(row.variant || (row.unique ? configuration.unique : configuration.standard))}。${base ? " 对应" + baseLabel + "为 " + route(detailPath(type, base.slug), base.zh) + "。" : ""}${appearances.length ? ' <a href="#appearances">' + appearances.length + " 套原厂外观</a>。" : ""}</p>
@@ -174,39 +241,135 @@ export function detailBody(type, row, family, indexPath) {
   </main>`;
 }
 
-export function cultureBody(data, art) {
-  const featured = [
-    ["vehicles", "karin-futo-85"], ["vehicles", "canis-mesa"], ["vehicles", "grotti-cheetah-95"],
-    ["vehicles", "annis-elegy-90"], ["weapons", "klose-k17"], ["weapons", "duke-1992"],
-  ];
-  const stories = featured.map(([type, slug]) => {
-    const row = data[type].find(entry => entry.slug === slug);
-    if (!row) return "";
-    const {culture} = row;
-    return '<article class="panel culture-story' + (culture.movies.length ? ' is-cinema' : '') + '"><h3>' +
-      route(detailPath(type, slug), row.zh) + '</h3><p class="model-alias">' + e(row.name) + '</p><p>' +
-      e(culture.icon || row.prototype) + '</p>' + (culture.movies.length ?
-        '<ul class="movie-links">' + movieLinks(type, culture.movies) + '</ul>' : '') + '</article>';
+export function cultureBody(data, art, indexPath, culture) {
+  const rowLookup = new Map([
+    ...data.vehicles.map(row => ["vehicles/" + row.slug, row]),
+    ...data.weapons.map(row => ["weapons/" + row.slug, row]),
+  ]);
+
+  // Zone 1: 4 Immersive Curated Themes
+  const themePosters = culture.themes.map((theme, idx) =>
+    '<button type="button" class="theme-poster" data-action="theme-select" data-id="' + e(theme.id) + '" aria-pressed="' + (idx === 0) + '">' +
+      publicImageMarkup(theme.cover, "", "(max-width: 700px) 46vw, 290px", idx < 2 ? "eager" : "lazy") +
+      '<span class="theme-poster-copy"><strong>' + e(theme.title) + '</strong><span>' + e(theme.subtitle) + '</span></span>' +
+    '</button>'
+  ).join("");
+
+  const themeGrids = culture.themes.map((theme, idx) => {
+    const cards = theme.items.map(item => {
+      const row = rowLookup.get(item.type + "/" + item.slug);
+      if (!row) return "";
+      const img = row.media ? imageMarkup(row.media, "", "(max-width: 700px) 46vw, 370px", "lazy") : "";
+      const hasCinema = Boolean(item.movie?.title);
+      return '<article class="exhibit-card' + (row.unique ? ' is-standout' : '') + (hasCinema ? ' is-cinema' : '') + '">' +
+        '<a class="exhibit-art' + (item.type === "weapons" ? ' weapon-art' : '') + '" data-route href="' + detailPath(item.type, item.slug) + '">' +
+          (img || '<span class="empty-art">暂无图</span>') +
+          '<span class="era-badge">' + e(item.era) + '</span>' +
+        '</a>' +
+        '<div class="exhibit-body">' +
+          '<a class="model-title" data-route href="' + detailPath(item.type, item.slug) + '">' + e(row.zh) + '</a>' +
+          '<p class="exhibit-hook">' + e(item.hook) + '</p>' +
+          '<div class="exhibit-tags">' +
+            '<span class="mini-tag">' + e(item.relation) + '</span>' +
+            (hasCinema ? route(filterPath(item.type, "movie", item.movie.title), "《" + item.movie.title + "》", "mini-tag cinema-tag") : "") +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join("");
+    return '<div class="exhibit-grid" data-theme-panel="' + e(theme.id) + '"' + (idx === 0 ? '' : ' hidden') + '>' + cards + '</div>';
   }).join("");
 
-  const index = key => Object.keys(configs).map(type => {
-    const values = [...new Set(data[type].flatMap(row => key === "brand" ? [row.brand] :
-      row.culture.movies.map(movie => movie.title)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-    return '<details class="detail-extra"><summary>' + pageInfo[type][2] + ' · ' + values.length + '</summary><div class="related-links">' +
-      values.map(value => route(filterPath(type, key, value), value)).join("") + '</div></details>';
+  // Zone 2: Interactive Game <-> Real-Life Slider Exhibition
+  const readyComparisons = culture.comparisons.filter(item => item.status === "ready" && item.reality?.media);
+  const compareThumbs = readyComparisons.map((item, idx) => {
+    const row = rowLookup.get(item.type + "/" + item.slug);
+    const title = row?.zh || item.slug;
+    const thumb = publicImageMarkup(item.game, "", "130px", idx < 6 ? "eager" : "lazy");
+    return '<button type="button" class="slider-thumb" data-action="slider-pick" data-id="' + e(item.slug) + '" aria-pressed="' + (idx === 0) + '">' +
+      '<span class="slider-thumb-img' + (item.type === "weapons" ? ' weapon-art' : '') + '">' + thumb + '</span>' +
+      '<span>' + e(title) + '</span></button>';
   }).join("");
 
-  return `<main class="wrap culture-page" id="workspace" data-page="culture">
+  const sliderPanels = readyComparisons.map((item, idx) => {
+    const row = rowLookup.get(item.type + "/" + item.slug);
+    const name = row?.zh || item.slug;
+    const content = sliderMarkup(item, name, {sizes: "(max-width: 700px) calc(100vw - 44px), 860px"});
+    // Mount first slider directly; keep remaining panels inside <template> so only active slider images load on demand!
+    return '<div class="slider-panel" data-slider-panel="' + e(item.slug) + '"' + (idx === 0 ? '' : ' hidden') + '>' +
+      (idx === 0 ? content : '<template>' + content + '</template>') + '</div>';
+  }).join("");
+
+  // Zone 3: Visual Brand Wall
+  const regions = ["全部", ...new Set(culture.brands.map(b => b.region))];
+  const brandFilters =
+    '<div class="filters" role="group" aria-label="厂牌分类">' +
+      '<button type="button" class="chip" data-action="brand-kind" data-id="all" aria-pressed="true">全部 · ' + culture.brands.length + '</button>' +
+      '<button type="button" class="chip" data-action="brand-kind" data-id="vehicles" aria-pressed="false">车厂</button>' +
+      '<button type="button" class="chip" data-action="brand-kind" data-id="weapons" aria-pressed="false">枪厂</button>' +
+      '<span class="view-divider" aria-hidden="true"></span>' +
+      regions.map((region, idx) =>
+        '<button type="button" class="chip" data-action="brand-region" data-id="' + e(region) + '" aria-pressed="' + (idx === 0) + '">' + e(region) + '</button>'
+      ).join("") +
+    '</div>';
+
+  const brandTiles = culture.brands.map(brand => {
+    const realText = brand.realBrand.length ? brand.realBrand.slice(0, 2).join(" / ") : "待核实";
+    const thumb = brand.sampleMedia
+      ? '<span class="brand-thumb' + (brand.kind === "weapons" ? ' weapon-art' : '') + '">' + publicImageMarkup(brand.sampleMedia, "", "96px", "lazy") + '</span>'
+      : '<span class="brand-thumb brand-monogram" aria-hidden="true">' + e(brand.name.slice(0, 2).toUpperCase()) + '</span>';
+    return '<a class="brand-tile" data-route data-brand-kind="' + e(brand.kind) + '" data-brand-region="' + e(brand.region) +
+      '" href="' + filterPath(brand.kind, "brand", brand.name) + '" title="' + e(brand.note) + '">' +
+      thumb +
+      '<div class="brand-tile-info">' +
+        '<div class="brand-pair"><strong>' + e(brand.name) + '</strong><span class="brand-arrow">⇄</span><span class="brand-real">' + e(realText) + '</span></div>' +
+        '<div class="brand-sub"><span class="brand-punch">' + e(brand.punchline) + '</span><span class="brand-count">' + brand.count + ' 款</span></div>' +
+      '</div>' +
+    '</a>';
+  }).join("");
+
+  // Movie quick tags (compact visual bar)
+  const moviePills = ["vehicles", "weapons"].flatMap(type => {
+    const titles = [...new Set(data[type].flatMap(row => row.culture.movies.map(m => m.title)))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    return titles.map(title => route(filterPath(type, "movie", title), "《" + title + "》", "mini-tag cinema-tag"));
+  }).join("");
+
+  return `<main class="wrap culture-page" id="workspace" data-page="culture" data-culture-index="${e(indexPath)}">
     ${banner("culture", art)}
-    <section class="panel detail-section culture-evidence">
-      <h2>怎么看关联证据</h2>
-      <dl><div><dt>现实原型</dt><dd>对应型号：资料指向具体型号。综合设计：参考多种型号。造型参照：只比较外观，不能锁定型号。</dd></div>
-      <div><dt>影视文化</dt><dd>确切出镜：原型型号确实入镜。同系列：同平台、不同年款或型号。文化联想：题材、台词或风格的呼应。</dd></div>
-      <div><dt>厂牌命名</dt><dd>未见可核的厂方出处时，按社区解读标注。</dd></div></dl>
+    <nav class="culture-jump-bar" aria-label="文化展馆分区">
+      <a href="#zone-themes" class="chip" aria-pressed="true">逛专题 · 4 馆</a>
+      <a href="#zone-compare" class="chip">⇄ 实拍拉杆对照 · ${readyComparisons.length} 组</a>
+      <a href="#zone-brands" class="chip">厂牌铭牌墙 · ${culture.brands.length} 家</a>
+      <details class="legend-popover"><summary class="chip">证据分级</summary>
+        <div class="legend-card">
+          <p><strong>原型：</strong>对应型号 / 综合设计 / 造型参照</p>
+          <p><strong>影视：</strong>确切出镜 / 同系列 / 文化联想</p>
+          <p><strong>厂牌：</strong>未见厂方出处均标社区解读</p>
+        </div>
+      </details>
+    </nav>
+
+    <section class="exhibit-section" id="zone-themes" aria-labelledby="themes-title">
+      <header class="section-head"><h2 id="themes-title">逛专题</h2><p class="muted">按年代、地域与文化脉络直接看图挑车</p></header>
+      <div class="theme-posters" role="tablist" aria-label="策展专题">${themePosters}</div>
+      ${themeGrids}
     </section>
-    <section class="culture-featured"><h2>从熟悉的画面读起</h2><div class="culture-grid">${stories}</div></section>
-    <section class="panel detail-section"><h2>按厂牌找故事</h2>${index("brand")}</section>
-    <section class="panel detail-section"><h2>按影视作品找图鉴</h2>${index("movie")}</section>
+
+    <section class="panel exhibit-section" id="zone-compare" aria-labelledby="compare-title">
+      <header class="section-head"><h2 id="compare-title">游戏 ⇄ 现实对照台</h2><p class="muted">拖动滑杆，一眼看清游戏造型与现实原型的呼应（${readyComparisons.length} 组高清实拍）</p></header>
+      <div class="slider-strip" role="tablist" aria-label="选择对照车型或枪械">${compareThumbs}</div>
+      ${sliderPanels}
+    </section>
+
+    <section class="panel exhibit-section" id="zone-brands" aria-labelledby="brands-title">
+      <header class="section-head"><h2 id="brands-title">虚构厂牌 ⇄ 现实大厂</h2><p class="muted">点铭牌直达该厂全系图鉴</p></header>
+      ${brandFilters}
+      <div class="brand-wall" id="brand-wall">${brandTiles}</div>
+    </section>
+
+    <section class="panel detail-section" aria-labelledby="movies-title">
+      <h2 id="movies-title">按影视作品直达</h2>
+      <div class="movie-cloud">${moviePills}</div>
+    </section>
   </main>`;
 }
 

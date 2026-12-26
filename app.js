@@ -6,8 +6,10 @@ const BATCH = 20;
 const indexes = new Map();
 const documents = new Map();
 const selections = {vehicles: new Set(), weapons: new Set()};
+const selectionNames = {vehicles: new Map(), weapons: new Map()};
 const differenceOnly = {vehicles: false, weapons: false};
 const layout = {vehicles: "gallery", weapons: "gallery"};
+const brandFilter = {kind: "all", region: "全部"};
 const dialog = document.getElementById("dialog");
 const dialogTitle = document.getElementById("dialog-title");
 const dialogBody = document.getElementById("dialog-body");
@@ -56,9 +58,52 @@ function sortOptions(config) {
   }).join("")}</optgroup>`).join("");
 }
 
+function ensureCompareDock() {
+  let dock = document.getElementById("compare-dock");
+  if (!dock) {
+    dock = document.createElement("aside");
+    dock.id = "compare-dock";
+    dock.className = "compare-dock";
+    dock.setAttribute("aria-label", "快捷对比托盘");
+    dock.hidden = true;
+    document.body.append(dock);
+  }
+  return dock;
+}
+
+function renderCompareDock() {
+  const dock = ensureCompareDock();
+  const type = catalogType();
+  const chosen = selections[type];
+  if (!chosen || chosen.size === 0) {
+    dock.hidden = true;
+    dock.innerHTML = "";
+    document.body.classList.remove("has-compare-dock");
+    return;
+  }
+  const namesMap = selectionNames[type];
+  const pills = [...chosen].map(slug =>
+    `<span class="dock-pill"><span>${e(namesMap.get(slug) || slug)}</span>` +
+    `<button type="button" data-action="dock-remove" data-id="${e(slug)}" aria-label="移出 ${e(namesMap.get(slug) || slug)}">×</button></span>`
+  ).join("");
+  dock.innerHTML =
+    `<div class="dock-inner">` +
+      `<div class="dock-pills">${pills}</div>` +
+      `<div class="dock-actions">` +
+        `<button type="button" class="btn small primary" data-action="compare-open" aria-label="打开当前对比"${chosen.size < 2 ? " disabled" : ""}>立即对比 ${chosen.size}/4</button>` +
+        `<button type="button" class="chip" data-action="compare-clear" aria-label="清空当前对比">清空</button>` +
+      `</div>` +
+    `</div>`;
+  dock.hidden = false;
+  document.body.classList.add("has-compare-dock");
+}
+
 function setCompareButtons() {
   const chosen = selection();
-  if (!chosen) return;
+  if (!chosen) {
+    renderCompareDock();
+    return;
+  }
   main.querySelectorAll("[data-compare-count]").forEach(node => { node.textContent = chosen.size; });
   main.querySelectorAll('[data-action="compare-open"]').forEach(button => { button.disabled = chosen.size < 2; });
   main.querySelectorAll('[data-action="compare-toggle"]').forEach(button => {
@@ -67,6 +112,7 @@ function setCompareButtons() {
     button.setAttribute("aria-label", (active ? "移出对比：" : "加入对比：") + button.dataset.name);
     button.textContent = active ? "已对比" : "加入对比";
   });
+  renderCompareDock();
 }
 
 function compareButton(row) {
@@ -75,7 +121,7 @@ function compareButton(row) {
 
 function visual(row, type, img, priority, sizes) {
   const path = detailPath(type, row.slug);
-  if (!img) return `<a class="card-art empty-art" data-route href="${path}">暂无游戏图</a>`;
+  if (!img) return `<a class="card-art empty-art" data-route href="${path}">${e(row.imageStatus || "暂无游戏图")}</a>`;
   const [original, width, height] = img;
   return `<a class="card-art${type === "weapons" ? " weapon-art" : ""}" href="${e(original)}" data-original data-name="${e(row.zh)}" data-width="${width}" data-height="${height}" aria-label="查看原始大图：${e(row.zh)}">${imageMarkup(img, "", sizes, priority)}</a>`;
 }
@@ -89,16 +135,17 @@ function renderRow(state, row, i) {
   const isTable = layout[type] === "table";
   const priority = i === 0 ? "high" : i === 1 ? "eager" : "lazy";
   const movie = row.movies?.[0];
-  const summary = [row.prototype, movie ? `《${movie}》` : ""].filter(Boolean).join(" · ");
-  const names = `<a class="model-title" data-route href="${detailPath(type, row.slug)}">${e(row.zh)}</a>` +
-    (row.zh !== row.name ? `<span class="model-alias">${e(row.name)}</span>` : "");
+  const leadCopy = row.hook || row.prototype;
+  const summary = [leadCopy, movie ? `《${movie}》` : ""].filter(Boolean).join(" · ");
+  const names = `<a class="model-title" data-route href="${detailPath(type, row.slug)}">${e(row.listZh || row.zh)}</a>` +
+    (row.zh !== row.name ? `<span class="model-alias">${e(row.listEn || row.name)}</span>` : "");
   const metrics = (isTable ? config.table : config.metrics[order] ? [order] : []).map(key =>
     `<span class="catalog-value"><span>${e(config.metrics[key].label)}</span> ${e(priceOrMetric(type, row, key))}</span>`).join("");
 
   return `<article class="catalog-row${row.unique ? " is-standout" : ""}${row.movies?.length ? " is-cinema" : ""}">
     ${visual(row, type, row.media, priority, isTable ? "82px" : cardSizes)}
     <div class="catalog-identity">${names}
-      <p class="catalog-meta">${e(row.classLabel)}${row.unique ? " · " + e(row.variant || config.unique) : ""}
+      <p class="catalog-meta">${e(row.classLabel)}${row.unique ? ' · <span class="catalog-variant">' + e(row.variant || config.unique) + "</span>" : ""}
       ${row.appearanceCount ? ` · <a data-route href="${detailPath(type, row.slug)}#appearances">${row.appearanceCount} 套原厂外观</a>` : ""}</p>
       ${summary ? `<p class="catalog-highlight">${e(summary)}</p>` : ""}
     </div>
@@ -109,9 +156,10 @@ function renderRow(state, row, i) {
 
 function compareRowsByOrder(a, b, order, ascending) {
   const dir = ascending ? 1 : -1;
-  const nameOrder = a.zh.replace(/^'\d+/, "").localeCompare(b.zh.replace(/^'\d+/, ""), "zh-CN", {numeric: true, sensitivity: "base"});
+  const chineseKey = row => (row.listZh || row.zh).replace(/^['’]\d+\s*/, "").replace(/^[\p{P}\p{S}\s]+/u, "");
+  const nameOrder = chineseKey(a).localeCompare(chineseKey(b), "zh-CN", {numeric: true, sensitivity: "base"});
   if (order === "default") {
-    const rank = row => Number(Boolean(row.unique)) + (["melee", "throwable"].includes(row.category) ? 2 : 0);
+    const rank = row => row.defaultRank ?? (Number(Boolean(row.unique)) + (["melee", "throwable", "equipment"].includes(row.category) ? 2 : 0));
     return (rank(a) - rank(b) || nameOrder) * dir;
   }
   if (order === "nameZh") return nameOrder * dir;
@@ -292,15 +340,41 @@ async function openComparison() {
     <div class="dialog-actions end"><button class="btn" data-action="compare-clear">清空对比</button></div>`, "wide");
 }
 
-function toggleCompare(slug) {
+function toggleCompare(slug, name) {
+  const type = catalogType();
   const chosen = selection();
-  if (chosen.has(slug)) chosen.delete(slug);
-  else if (chosen.size < 4) chosen.add(slug);
-  else {
+  if (!chosen) return;
+  if (chosen.has(slug)) {
+    chosen.delete(slug);
+    selectionNames[type].delete(slug);
+  } else if (chosen.size < 4) {
+    chosen.add(slug);
+    if (name) selectionNames[type].set(slug, name);
+  } else {
     flash("最多对比 4 项，请先移出一项。");
     return;
   }
   setCompareButtons();
+}
+
+function updateBaSlider(slider, rawVal) {
+  const val = Math.max(0, Math.min(100, Number(rawVal) || 0));
+  slider.style.setProperty("--split", val + "%");
+  const range = slider.querySelector(".ba-range");
+  if (range && Number(range.value) !== val) range.value = String(val);
+  slider.querySelectorAll('[data-action="ba-preset"]').forEach(btn => {
+    btn.setAttribute("aria-pressed", String(Number(btn.dataset.val) === val));
+  });
+}
+
+function applyBrandFilters() {
+  const wall = byId("brand-wall");
+  if (!wall) return;
+  wall.querySelectorAll(".brand-tile").forEach(tile => {
+    const okKind = brandFilter.kind === "all" || tile.dataset.brandKind === brandFilter.kind;
+    const okRegion = brandFilter.region === "全部" || tile.dataset.brandRegion === brandFilter.region;
+    tile.hidden = !(okKind && okRegion);
+  });
 }
 
 async function navigate(url, {pop = false} = {}) {
@@ -360,15 +434,87 @@ function handleAction(button) {
   const {action, id} = button.dataset;
   switch (action) {
     case "close": dialog.close(); return;
-    case "compare-toggle": toggleCompare(id); return;
+    case "compare-toggle": toggleCompare(id, button.dataset.name); return;
+    case "dock-remove": toggleCompare(id); return;
     case "compare-open": openComparison(); return;
-    case "compare-clear": selection().clear(); setCompareButtons(); dialog.close(); return;
+    case "compare-clear":
+      if (selection()) {
+        selection().clear();
+        selectionNames[catalogType()]?.clear();
+      }
+      setCompareButtons();
+      if (dialog.open) dialog.close();
+      return;
     case "compare-remove":
       toggleCompare(id);
       if (selection().size < 2) dialog.close();
       else openComparison();
       return;
     case "retry": mount(currentUrl); return;
+    case "theme-select":
+      main.querySelectorAll('[data-action="theme-select"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.id === id)));
+      main.querySelectorAll("[data-theme-panel]").forEach(panel => {
+        panel.hidden = panel.dataset.themePanel !== id;
+      });
+      return;
+    case "slider-pick": {
+      main.querySelectorAll('[data-action="slider-pick"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.id === id)));
+      main.querySelectorAll("[data-slider-panel]").forEach(panel => {
+        const active = panel.dataset.sliderPanel === id;
+        panel.hidden = !active;
+        if (active) {
+          const tpl = panel.querySelector("template");
+          if (tpl) tpl.replaceWith(tpl.content);
+        }
+      });
+      return;
+    }
+    case "ba-preset": {
+      const slider = button.closest("[data-ba-slider]");
+      if (slider) updateBaSlider(slider, button.dataset.val);
+      return;
+    }
+    case "hotspot-select": {
+      const box = button.closest(".hotspot-box");
+      if (!box) return;
+      const idx = button.dataset.idx;
+      box.querySelectorAll('[data-action="hotspot-select"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.idx === idx)));
+      box.querySelectorAll("[data-hotspot-note]").forEach(note => {
+        note.hidden = note.dataset.hotspotNote !== idx;
+      });
+      return;
+    }
+    case "detail-stage": {
+      const wrap = button.closest(".detail-stage-wrap");
+      if (!wrap) return;
+      const mode = button.dataset.mode;
+      wrap.querySelectorAll('[data-action="detail-stage"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode)));
+      wrap.querySelectorAll("[data-stage-pane]").forEach(pane => {
+        const active = pane.dataset.stagePane === mode;
+        pane.hidden = !active;
+        if (active && mode === "compare") {
+          const tpl = pane.querySelector("template[data-compare-template]");
+          if (tpl) tpl.replaceWith(tpl.content);
+        }
+      });
+      return;
+    }
+    case "brand-kind":
+      brandFilter.kind = id;
+      main.querySelectorAll('[data-action="brand-kind"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.id === id)));
+      applyBrandFilters();
+      return;
+    case "brand-region":
+      brandFilter.region = id;
+      main.querySelectorAll('[data-action="brand-region"]').forEach(btn =>
+        btn.setAttribute("aria-pressed", String(btn.dataset.id === id)));
+      applyBrandFilters();
+      return;
   }
   if (!catalog) return;
   switch (action) {
@@ -430,6 +576,11 @@ if (!window.NIGHT_GARAGE_REDIRECT && !redirectLegacy()) {
   });
 
   document.addEventListener("input", event => {
+    if (event.target.classList.contains("ba-range")) {
+      const slider = event.target.closest("[data-ba-slider]");
+      if (slider) updateBaSlider(slider, event.target.value);
+      return;
+    }
     if (event.target.id !== "catalog-search" || !catalog) return;
     catalog.query = event.target.value.trim();
     catalog.limit = BATCH;

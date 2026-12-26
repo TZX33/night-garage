@@ -9,6 +9,14 @@ export const browserLaunch = process.env.NIGHT_GARAGE_SINGLE_PROCESS ?
 
 const mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"};
 
+export function addPrototypeImages(comparisons, imageWidths, originals) {
+  for (const {ready, photo} of comparisons) {
+    if (!ready) continue;
+    imageWidths.set(photo.path, [400, 640, 960, 1440, 1920]);
+    originals.add(photo.path);
+  }
+}
+
 export async function buildImages(root, dist, imageWidths, originals) {
   // Use the Chromium already installed for tests. No platform-specific image binaries or remote inputs.
   const browser = await chromium.launch(browserLaunch);
